@@ -10,6 +10,11 @@ export type Protocol = z.infer<typeof ProtocolSchema>;
 export const ModelEntrySchema = z.object({
   id: z.string().min(1),
   label: z.string().optional(),
+  /**
+   * Context window in tokens. Absent means the CLI's own value. The CLIs take one window per
+   * process, so the smallest value among a provider's models applies to all of them.
+   */
+  contextWindow: z.number().int().min(1_000).max(100_000_000).optional(),
 });
 export type ModelEntry = z.infer<typeof ModelEntrySchema>;
 
@@ -63,6 +68,15 @@ export function defaultThinking(protocol: Protocol): Thinking {
   if (protocol === "anthropic") return { levels: ["low", "medium", "high", "xhigh", "max"], default: "high" };
   if (protocol === "openai") return { levels: ["low", "medium", "high", "xhigh"], default: "medium" };
   return { levels: [], default: "" };
+}
+
+/** Context window given to models the CLI does not know: fits any current model of 128K or more. */
+export const DEFAULT_CONTEXT_WINDOW = 128_000;
+
+/** The window the CLI is told to use: the smallest one set on any model, or null for the CLI's own. */
+export function effectiveContextWindow(models: readonly ModelEntry[]): number | null {
+  const windows = models.map((model) => model.contextWindow).filter((value): value is number => value !== undefined);
+  return windows.length > 0 ? Math.min(...windows) : null;
 }
 
 /** Everything about a managed provider except its API key. */

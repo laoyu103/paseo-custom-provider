@@ -1,7 +1,9 @@
 import type { PluginServerContext } from "@getpaseo/plugin/server";
+import { builtinModels } from "./server/cli-catalog";
 import { ProviderService } from "./server/service";
 import {
   adoptRpc,
+  builtinModelsRpc,
   deleteRpc,
   exportRpc,
   importApplyRpc,
@@ -29,5 +31,6 @@ export default function contribute(server: PluginServerContext) {
   );
   server.handle(usageQueryRpc, async ({ id, force }, { paseo }) => ({ result: await service.queryUsage(paseo, id, force) }));
   server.handle(usageTestRpc, (input, { paseo }) => service.testUsage(paseo, input));
+  server.handle(builtinModelsRpc, async ({ protocol, executable }) => ({ models: await builtinModels(protocol, executable) }));
   return () => {};
 }
