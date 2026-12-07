@@ -10,6 +10,8 @@ import {
   saveRpc,
   setEnabledRpc,
   testRpc,
+  usageQueryRpc,
+  usageTestRpc,
 } from "./shared/rpc";
 
 export default function contribute(server: PluginServerContext) {
@@ -25,5 +27,7 @@ export default function contribute(server: PluginServerContext) {
   server.handle(importApplyRpc, ({ json, decisions }, { paseo }) =>
     service.importApply(paseo, json, decisions),
   );
+  server.handle(usageQueryRpc, async ({ id, force }, { paseo }) => ({ result: await service.queryUsage(paseo, id, force) }));
+  server.handle(usageTestRpc, (input, { paseo }) => service.testUsage(paseo, input));
   return () => {};
 }

@@ -1,7 +1,9 @@
 import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
+import { UsageConfigSchema, UsageResultSchema, UsageSecretsInputSchema } from "./usage";
 import {
   ImportDecisionSchema,
+  ProtocolSchema,
   ImportPreviewItemSchema,
   ProviderViewSchema,
   SaveInputSchema,
@@ -67,4 +69,24 @@ export const importApplyRpc = defineRpc({
   name: "providers.import-apply",
   input: z.object({ json: z.string(), decisions: z.record(z.string(), ImportDecisionSchema) }),
   output: z.object({ imported: z.array(z.string()), needsKey: z.array(z.string()) }),
+});
+
+export const usageQueryRpc = defineRpc({
+  name: "usage.query",
+  input: z.object({ id: z.string(), force: z.boolean() }),
+  /** Null when the provider queries only on demand and has not been queried yet. */
+  output: z.object({ result: UsageResultSchema.nullable() }),
+});
+
+export const usageTestRpc = defineRpc({
+  name: "usage.test",
+  input: z.object({
+    existingId: z.string().nullable(),
+    protocol: ProtocolSchema,
+    providerBaseUrl: z.string(),
+    providerApiKey: z.string().optional(),
+    usage: UsageConfigSchema,
+    usageSecrets: UsageSecretsInputSchema,
+  }),
+  output: z.object({ result: UsageResultSchema, raw: z.string().nullable(), url: z.string().nullable() }),
 });

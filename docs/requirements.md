@@ -127,7 +127,7 @@ ACP agent 不提供模板，作为"自定义"里的第三种协议。
 ## 7. 不在第一版范围
 
 - token 用量统计和费用估算（第二版考虑：解析 codex / claude 的本地会话日志）。
-- 服务商余额查询（`registerUsageSource`）。
+- ~~服务商余额查询~~：已在后续版本实现。参考 CC Switch 的脚本格式，提供通用、NewAPI、Sub2API 三个模板，结果只显示在插件自己的界面里（Provider 卡片和侧边栏快捷面板），不接入 Paseo 的用量条（`registerUsageSource`）。详见使用文档"用量查询"一节。
 - 系统钥匙串存储 Key。
 - 为每个 Provider 设置独立的 `CODEX_HOME`。
 - 除上述模板之外的服务商。

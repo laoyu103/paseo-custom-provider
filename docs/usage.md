@@ -44,8 +44,14 @@ paseo plugin install "$PWD"
 
 ## 打开插件
 
-有两种方式：
+有三种方式：
 
+- **侧边栏底部的"Custom Provider"**：点击后弹出快捷面板，显示所有自定义 Provider 的状态。在面板里可以直接：
+  - 用开关启用或停用某个 Provider；
+  - 点击某个 Provider，直接打开它的编辑页；
+  - 点"添加 Provider"或"管理全部"，进入完整管理页。
+
+  有 Provider 还没填写密钥时，这一行右侧会显示数量提醒。不想显示这一行的话，可以在 设置 → 侧边栏 中隐藏。
 - 设置 → 插件 → **Custom Provider**。
 - 按 Ctrl+K（macOS 上是 Cmd+K）打开 Command Center，搜索"Custom Provider"或"自定义"：
   - **添加 Custom Provider**：直接进入模板选择。
@@ -105,13 +111,35 @@ DeepSeek、Kimi、GLM、MiniMax 模板按各家官方文档的建议，默认用
 - **Claude Code**：子代理（`CLAUDE_CODE_SUBAGENT_MODEL`）、Haiku（后台小任务，如生成标题）、Sonnet、Opus。
 - **codex**：子代理（`agents.default_subagent_model`）、代码审查（`review_model`）、记忆提取、记忆整合。
 
-### 7. 高级（可选）
+### 7. 用量查询（可选）
+
+查询服务商的账户余额，结果显示在 Provider 卡片和侧边栏快捷面板中。默认关闭，打开右上角的开关即可启用。查询格式参考 CC Switch，提供三个预设模板：
+
+| 模板 | 适用场景 | 需要填写 |
+| --- | --- | --- |
+| 通用模板 | 提供 `/user/balance` 接口的服务商，如 DeepSeek | API Key、请求地址都可留空，默认使用 Provider 自己的 |
+| NewAPI | New API / One API 搭建的站点 | 请求地址（站点根地址）、访问令牌（站点 个人设置 → 安全设置 中生成）、用户 ID |
+| Sub2API | Sub2API 中转，请求 `/v1/usage` | API Key、请求地址都可留空 |
+
+其它设置：
+
+- **超时时间**：单次查询最长等待的秒数，默认 10 秒。
+- **自动查询间隔**：默认 5 分钟。打开插件页或侧边栏面板时，结果超过这个时间就会重新查询；设为 0 时只在点刷新按钮时查询。
+- **提取器代码**：预设模板会自动填好，也可以按服务商的接口自己修改。改过之后，可以用"恢复模板代码"还原。
+  - 代码返回 `{ request, extractor }`：`request` 描述请求的地址、方法和请求头；`extractor(response)` 从 JSON 响应中提取 `remaining`（余额）、`used` / `total`（已用 / 总额）、`planName`（套餐名）、`unit`（单位）、`isValid` / `invalidMessage`（账户是否有效）。
+  - 代码里可以用 `{{baseUrl}}`、`{{apiKey}}`、`{{accessToken}}`、`{{userId}}` 这几个变量。
+
+填好后点"测试脚本"，可以立即看到查询结果，例如"测试成功！[钱包余额] 余额 $76.49"。还可以展开原始响应，方便调试。
+
+> 插件会自己发出查询请求，提取器代码只负责描述请求和解析结果：它运行在隔离的环境里，不能联网，不能读写文件，执行超过 1 秒会被中止。
+
+### 8. 高级（可选）
 
 - **额外环境变量**：每行一个 `KEY=VALUE`，会覆盖模板的默认值。
 - **禁用工具**：用逗号分隔，例如 `WebSearch, WebFetch`。
 - **可执行文件**：使用非 PATH 中的 `claude` / `codex` 时填写完整路径。
 
-### 8. 保存
+### 9. 保存
 
 点"保存并应用"后，配置立即写入 Paseo 并生效，**不需要重启 daemon**。之后新建 agent 时，在 Provider 列表里选它，再选择模型和思考强度即可。
 
@@ -153,7 +181,8 @@ DeepSeek、Kimi、GLM、MiniMax 模板按各家官方文档的建议，默认用
 | 内容 | 位置 |
 | --- | --- |
 | Provider 配置和 API Key | `~/.paseo/config.json` 的 `agents.providers.<id>.env`，文件权限 600 |
-| 插件管理的 Provider 清单（**不含**密钥） | `~/.paseo/plugin-data/custom-providers/state.json`，权限 600 |
+| 插件管理的 Provider 清单和用量查询设置（**不含**密钥） | `~/.paseo/plugin-data/custom-providers/state.json`，权限 600 |
+| 用量查询的凭证（NewAPI 访问令牌、单独填写的查询 API Key） | `~/.paseo/plugin-data/custom-providers/secrets.json`，权限 600。不会写进 `config.json`，也不会注入到 CLI 的环境变量 |
 
 补充说明：
 

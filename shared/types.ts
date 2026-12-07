@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { UsageConfigSchema, UsageSecretHintsSchema, UsageSecretsInputSchema } from "./usage";
 
 /** Provider ID rule enforced by Paseo for `agents.providers` keys. */
 export const PROVIDER_ID_PATTERN = /^[a-z][a-z0-9-]*$/;
@@ -77,6 +78,8 @@ export const StoredProviderSchema = z.object({
   aux: AuxModelsSchema.default(AuxModelsSchema.parse({})),
   /** Absent on providers saved before thinking levels existed: protocol defaults apply. */
   thinking: ThinkingSchema.optional(),
+  /** Balance query. Absent means disabled. */
+  usage: UsageConfigSchema.optional(),
   extraEnv: z.record(z.string(), z.string()).default({}),
   disallowedTools: z.array(z.string()).default([]),
   /** Custom CLI executable for claude/codex. Empty means the one on PATH. */
@@ -94,6 +97,7 @@ export const ProviderViewSchema = StoredProviderSchema.extend({
   /** Last four characters of the key, or null when no key is stored. */
   keyHint: z.string().nullable(),
   status: ProviderStatusSchema,
+  usageSecretHints: UsageSecretHintsSchema,
 });
 export type ProviderView = z.infer<typeof ProviderViewSchema>;
 
@@ -111,6 +115,7 @@ export const SaveInputSchema = StoredProviderSchema.extend({
   originalId: z.string().nullable(),
   /** A new key. Omitted or empty keeps the stored key. */
   apiKey: z.string().optional(),
+  usageSecrets: UsageSecretsInputSchema.optional(),
 });
 export type SaveInput = z.infer<typeof SaveInputSchema>;
 

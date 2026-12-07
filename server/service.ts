@@ -12,9 +12,16 @@ import {
   type TestResult,
   type UnmanagedProvider,
 } from "../shared/types";
+import {
+  findUsageTemplate,
+  type UsageConfig,
+  type UsageResult,
+  type UsageSecretsInput,
+} from "../shared/usage";
 import { runConnectionTest } from "./connection-test";
 import { buildEntry, normalizeBaseUrl, parseEntry, readKey, validateProvider, type ProviderEntry } from "./entry";
-import { StateStore } from "./state";
+import { SecretStore, StateStore, type UsageSecrets } from "./state";
+import { runUsageScript, type UsageRun } from "./usage-runner";
 
 type Paseo = PluginHandlerContext["paseo"];
 
@@ -24,6 +31,24 @@ const BUILTIN_IDS = new Set(BUILTIN_PROVIDER_IDS);
 interface Candidate {
   provider: StoredProvider;
   key: string | null;
+  usageSecrets?: UsageSecrets;
+}
+
+export interface UsageTestInput {
+  existingId: string | null;
+  protocol: StoredProvider["protocol"];
+  providerBaseUrl: string;
+  providerApiKey?: string;
+  usage: UsageConfig;
+  usageSecrets: UsageSecretsInput;
+}
+
+/** Non-empty typed values replace stored ones; empty ones keep them. */
+function mergeSecrets(stored: UsageSecrets | undefined, typed: UsageSecretsInput | undefined): UsageSecrets {
+  const next: UsageSecrets = { ...stored };
+  if (typed?.apiKey?.trim()) next.apiKey = typed.apiKey.trim();
+  if (typed?.accessToken?.trim()) next.accessToken = typed.accessToken.trim();
+  return next;
 }
 
 function keyHint(key: string | null): string | null {
@@ -36,6 +61,9 @@ function keyHint(key: string | null): string | null {
  */
 export class ProviderService {
   private readonly state = new StateStore();
+  private readonly secrets = new SecretStore();
+  /** Last balance query per provider, kept in memory. */
+  private readonly usageCache = new Map<string, UsageResult>();
   private queue: Promise<unknown> = Promise.resolve();
 
   private serialize<T>(operation: () => Promise<T>): Promise<T> {
@@ -71,14 +99,22 @@ export class ProviderService {
     return ids;
   }
 
-  private view(provider: StoredProvider, entry: ProviderEntry | undefined): ProviderView {
+  private view(provider: StoredProvider, entry: ProviderEntry | undefined, usageSecrets?: UsageSecrets): ProviderView {
     const key = readKey(entry, provider.protocol, provider.id);
     let status: ProviderView["status"];
     if (!entry) status = provider.protocol === "acp" ? "missing" : "needs_key";
     else if (provider.protocol !== "acp" && !key) status = "needs_key";
     else if (entry.enabled === false) status = "disabled";
     else status = "active";
-    return { ...provider, keyHint: keyHint(key), status };
+    return {
+      ...provider,
+      keyHint: keyHint(key),
+      status,
+      usageSecretHints: {
+        apiKey: keyHint(usageSecrets?.apiKey ?? null),
+        accessToken: keyHint(usageSecrets?.accessToken ?? null),
+      },
+    };
   }
 
   /**
@@ -91,6 +127,7 @@ export class ProviderService {
     key: string | null,
     replaceIds: string[],
     entries: Record<string, ProviderEntry>,
+    usageSecrets?: UsageSecrets,
   ): Promise<ProviderView> {
     const stale = Array.from(new Set([...replaceIds, provider.id])).filter((id) => id in entries);
     await this.removeEntries(paseo, stale);
@@ -103,15 +140,24 @@ export class ProviderService {
       for (const id of replaceIds) delete providers[id];
       providers[provider.id] = provider;
     });
-    return this.view(provider, entry);
+    let savedSecrets: UsageSecrets | undefined;
+    await this.secrets.update((usage) => {
+      for (const id of replaceIds) delete usage[id];
+      const next = usageSecrets ?? usage[provider.id];
+      if (next && (next.apiKey || next.accessToken)) usage[provider.id] = next;
+      else delete usage[provider.id];
+      savedSecrets = usage[provider.id];
+    });
+    for (const id of [...replaceIds, provider.id]) this.usageCache.delete(id);
+    return this.view(provider, entry, savedSecrets);
   }
 
   list(paseo: Paseo) {
     return this.serialize(async () => {
-      const [state, entries] = await Promise.all([this.state.read(), this.readEntries(paseo)]);
+      const [state, entries, secrets] = await Promise.all([this.state.read(), this.readEntries(paseo), this.secrets.read()]);
       const managed = Object.values(state.providers)
         .sort((a, b) => a.label.localeCompare(b.label))
-        .map((provider) => this.view(provider, entries[provider.id]));
+        .map((provider) => this.view(provider, entries[provider.id], secrets.usage[provider.id]));
       const unmanaged: UnmanagedProvider[] = Object.entries(entries)
         .filter(([id, entry]) => typeof entry.extends === "string" && !(id in state.providers))
         .map(([id, entry]) => ({
@@ -128,7 +174,7 @@ export class ProviderService {
 
   save(paseo: Paseo, input: SaveInput) {
     return this.serialize(async () => {
-      const { originalId, apiKey, ...fields } = input;
+      const { originalId, apiKey, usageSecrets, ...fields } = input;
       const provider = StoredProviderSchema.parse({ ...fields, baseUrl: normalizeBaseUrl(fields.baseUrl) });
       const problem = validateProvider(provider);
       if (problem) throw new Error(problem);
@@ -142,7 +188,10 @@ export class ProviderService {
       const key =
         apiKey?.trim() ||
         (previous && originalId ? readKey(entries[originalId], previous.protocol, originalId) : null);
-      return { provider: await this.commit(paseo, provider, key, originalId ? [originalId] : [], entries) };
+      const secrets = await this.secrets.read();
+      const stored = secrets.usage[originalId ?? provider.id];
+      const merged = mergeSecrets(originalId ? stored : undefined, usageSecrets);
+      return { provider: await this.commit(paseo, provider, key, originalId ? [originalId] : [], entries, merged) };
     });
   }
 
@@ -154,6 +203,10 @@ export class ProviderService {
       await this.state.update((providers) => {
         delete providers[id];
       });
+      await this.secrets.update((usage) => {
+        delete usage[id];
+      });
+      this.usageCache.delete(id);
       return { ok: true as const };
     });
   }
@@ -187,7 +240,7 @@ export class ProviderService {
       await this.state.update((providers) => {
         providers[id] = parsed.provider;
       });
-      return { provider: this.view(parsed.provider, entry) };
+      return { provider: this.view(parsed.provider, entry, (await this.secrets.read()).usage[id]) };
     });
   }
 
@@ -205,13 +258,15 @@ export class ProviderService {
 
   export(paseo: Paseo, ids: string[], includeKeys: boolean) {
     return this.serialize(async () => {
-      const [state, entries] = await Promise.all([this.state.read(), this.readEntries(paseo)]);
+      const [state, entries, secrets] = await Promise.all([this.state.read(), this.readEntries(paseo), this.secrets.read()]);
       const selected = (ids.length > 0 ? ids : Object.keys(state.providers))
         .map((id) => state.providers[id])
         .filter((provider): provider is StoredProvider => provider !== undefined);
       const providers = selected.map((provider) => {
-        const key = includeKeys ? readKey(entries[provider.id], provider.protocol, provider.id) : null;
-        return key ? { ...provider, apiKey: key } : provider;
+        if (!includeKeys) return provider;
+        const key = readKey(entries[provider.id], provider.protocol, provider.id);
+        const usageSecrets = secrets.usage[provider.id];
+        return { ...provider, ...(key ? { apiKey: key } : {}), ...(usageSecrets ? { usageSecrets } : {}) };
       });
       const document = { format: EXPORT_FORMAT, version: 1, exportedAt: new Date().toISOString(), providers };
       return { json: JSON.stringify(document, null, 2), count: providers.length };
@@ -239,8 +294,12 @@ export class ProviderService {
           skipped.push(typeof id === "string" ? id : "（未知）");
           continue;
         }
-        const apiKey = (item as { apiKey?: unknown }).apiKey;
-        candidates.push({ provider: parsed.data, key: typeof apiKey === "string" && apiKey ? apiKey : null });
+        const { apiKey, usageSecrets } = item as { apiKey?: unknown; usageSecrets?: unknown };
+        candidates.push({
+          provider: parsed.data,
+          key: typeof apiKey === "string" && apiKey ? apiKey : null,
+          ...(usageSecrets && typeof usageSecrets === "object" ? { usageSecrets: mergeSecrets(undefined, usageSecrets as UsageSecretsInput) } : {}),
+        });
       }
       return { candidates, skipped };
     }
@@ -304,11 +363,73 @@ export class ProviderService {
         const provider = StoredProviderSchema.parse({ ...candidate.provider, id });
         const problem = validateProvider(provider);
         if (problem) throw new Error(`「${id}」：${problem}`);
-        const view = await this.commit(paseo, provider, candidate.key, replaceIds, entries);
+        const view = await this.commit(paseo, provider, candidate.key, replaceIds, entries, candidate.usageSecrets);
         imported.push(id);
         if (view.status === "needs_key") needsKey.push(id);
       }
       return { imported, needsKey };
     });
+  }
+
+  /** Runs a balance query with explicit settings and credentials. */
+  private async runUsage(
+    provider: { protocol: StoredProvider["protocol"]; baseUrl: string },
+    usage: UsageConfig,
+    apiKey: string,
+    accessToken: string,
+  ): Promise<UsageRun> {
+    const template = findUsageTemplate(usage.templateId);
+    const baseUrl = normalizeBaseUrl(usage.baseUrl || provider.baseUrl);
+    const now = new Date().toISOString();
+    const missing = (what: string): UsageRun => ({ result: { ok: false, message: `请填写${what}`, checkedAt: now }, raw: null, url: null });
+    if (!baseUrl) return missing("请求地址");
+    if (template.fields.accessToken && !accessToken) return missing("访问令牌");
+    if (template.fields.userId && !usage.userId.trim()) return missing("用户 ID");
+    if (template.fields.apiKey && !apiKey) return missing("API Key");
+    return runUsageScript(usage.code || template.code, { baseUrl, apiKey, accessToken, userId: usage.userId.trim() }, usage.timeoutSec);
+  }
+
+  /**
+   * The provider's balance. Without `force`, a result younger than the provider's interval is
+   * reused; with an interval of 0 only `force` queries, so null means "never queried".
+   */
+  async queryUsage(paseo: Paseo, id: string, force: boolean): Promise<UsageResult | null> {
+    const [state, entries, secrets] = await Promise.all([this.state.read(), this.readEntries(paseo), this.secrets.read()]);
+    const provider = state.providers[id];
+    if (!provider) throw new Error("Provider 不存在");
+    const usage = provider.usage;
+    if (!usage?.enabled) throw new Error("该 Provider 未启用用量查询");
+    const cached = this.usageCache.get(id);
+    if (!force) {
+      if (usage.intervalMin === 0) return cached ?? null;
+      if (cached && Date.now() - Date.parse(cached.checkedAt) < usage.intervalMin * 60_000) return cached;
+    }
+    const stored = secrets.usage[id];
+    const run = await this.runUsage(
+      provider,
+      usage,
+      stored?.apiKey || readKey(entries[id], provider.protocol, id) || "",
+      stored?.accessToken || "",
+    );
+    this.usageCache.set(id, run.result);
+    return run.result;
+  }
+
+  /** Tests unsaved usage settings, falling back to the stored credentials of `existingId`. */
+  async testUsage(paseo: Paseo, input: UsageTestInput): Promise<UsageRun> {
+    // Typed values beat stored ones; a usage-specific key beats the provider's own key.
+    let usageKey = input.usageSecrets.apiKey?.trim() || "";
+    let accessToken = input.usageSecrets.accessToken?.trim() || "";
+    let providerKey = input.providerApiKey?.trim() || "";
+    if (input.existingId) {
+      const [state, entries, secrets] = await Promise.all([this.state.read(), this.readEntries(paseo), this.secrets.read()]);
+      const stored = secrets.usage[input.existingId];
+      const provider = state.providers[input.existingId];
+      usageKey ||= stored?.apiKey || "";
+      accessToken ||= stored?.accessToken || "";
+      if (!providerKey && provider) providerKey = readKey(entries[input.existingId], provider.protocol, input.existingId) || "";
+    }
+    const apiKey = usageKey || providerKey;
+    return this.runUsage({ protocol: input.protocol, baseUrl: input.providerBaseUrl }, input.usage, apiKey, accessToken);
   }
 }
