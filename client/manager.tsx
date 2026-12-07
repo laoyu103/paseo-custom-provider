@@ -1,7 +1,7 @@
 import { useRpc, type PluginHostProps } from "@getpaseo/plugin/client";
 import { Loading, ScrollView } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { View } from "react-native";
 import { listRpc } from "../shared/rpc";
 import type { ProviderView } from "../shared/types";
@@ -23,11 +23,26 @@ function editorKey(target: EditorTarget): string {
   return target.kind === "new" ? `new:${target.templateId}` : `${target.kind}:${target.provider.id}`;
 }
 
-function ManagerBody({ initialAction }: { initialAction?: string }) {
+/** How the screen was opened: `new` starts at the template picker, `edit` opens `providerId`. */
+export interface ManagerEntry {
+  action?: string;
+  providerId?: string;
+}
+
+function ManagerBody({ entry }: { entry: ManagerEntry }) {
   const list = useRpc(listRpc);
   const query = useQuery({ queryKey: LIST_QUERY_KEY, queryFn: () => list({}) });
-  const [page, setPage] = useState<Page>(() => (initialAction === "new" ? { kind: "pick" } : { kind: "list" }));
+  const [page, setPage] = useState<Page>(() => (entry.action === "new" ? { kind: "pick" } : { kind: "list" }));
+  const [pendingEdit, setPendingEdit] = useState(entry.action === "edit" ? entry.providerId : undefined);
   const back = () => setPage({ kind: "list" });
+
+  // An edit request waits for the list, then opens that provider once.
+  useEffect(() => {
+    if (!pendingEdit || !query.data) return;
+    const provider = query.data.managed.find((item) => item.id === pendingEdit);
+    if (provider) setPage({ kind: "editor", target: { kind: "edit", provider } });
+    setPendingEdit(undefined);
+  }, [pendingEdit, query.data]);
 
   const takenIds = useMemo(() => {
     const data = query.data;
@@ -86,10 +101,10 @@ function ManagerBody({ initialAction }: { initialAction?: string }) {
 export function Manager({
   theme,
   layout,
-  initialAction,
+  entry = {},
   embedded,
-}: PluginHostProps & { initialAction?: string; embedded?: boolean }) {
-  const body = <ManagerBody initialAction={initialAction} />;
+}: PluginHostProps & { entry?: ManagerEntry; embedded?: boolean }) {
+  const body = <ManagerBody entry={entry} />;
   if (embedded) {
     return (
       <LookProvider theme={theme} layout={layout}>

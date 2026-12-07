@@ -40,6 +40,8 @@ import {
   useLook,
 } from "./primitives";
 import { LIST_QUERY_KEY } from "./queries";
+import { USAGE_QUERY_KEY } from "./usage-display";
+import { UsagePanel, usageConfigFrom, usageDraftFrom, type UsageDraft } from "./usage-panel";
 
 export type EditorTarget =
   | { kind: "new"; templateId: string }
@@ -62,6 +64,7 @@ interface Draft {
   executable: string;
   acpText: string;
   enabled: boolean;
+  usage: UsageDraft;
 }
 
 function uniqueId(base: string, taken: ReadonlySet<string>): string {
@@ -99,6 +102,7 @@ function fromTemplate(template: ProviderTemplate, taken: ReadonlySet<string>): D
     executable: "",
     acpText: "",
     enabled: true,
+    usage: usageDraftFrom(undefined),
   };
 }
 
@@ -119,6 +123,7 @@ function fromProvider(provider: StoredProvider): Draft {
     executable: provider.executable,
     acpText: joinCommand(provider.acpCommand),
     enabled: provider.enabled,
+    usage: usageDraftFrom(provider.usage),
   };
 }
 
@@ -435,10 +440,13 @@ export function ProviderEditor({
         executable: draft.executable.trim(),
         acpCommand: splitCommand(draft.acpText),
         enabled: draft.enabled,
+        ...(protocol !== "acp" ? { usage: usageConfigFrom(draft.usage) } : {}),
+        usageSecrets: { apiKey: draft.usage.apiKey, accessToken: draft.usage.accessToken },
       });
     },
     onSuccess: async ({ provider }) => {
       await queryClient.invalidateQueries({ queryKey: LIST_QUERY_KEY });
+      await queryClient.invalidateQueries({ queryKey: USAGE_QUERY_KEY });
       toast.show(
         provider.status === "needs_key" ? `已保存 ${provider.label}，填写密钥后才会生效` : `已保存并应用 ${provider.label}`,
         { variant: provider.status === "needs_key" ? "warning" : "success" },
@@ -616,6 +624,15 @@ export function ProviderEditor({
             )}
           </View>
         </Panel>
+      ) : null}
+
+      {protocol !== "acp" ? (
+        <UsagePanel
+          draft={draft.usage}
+          onChange={(patch) => setDraft((current) => ({ ...current, usage: { ...current.usage, ...patch } }))}
+          hints={editing?.usageSecretHints ?? { apiKey: null, accessToken: null }}
+          provider={{ existingId: editing?.id ?? null, protocol, baseUrl: draft.baseUrl, apiKey: draft.apiKey }}
+        />
       ) : null}
 
       <Panel

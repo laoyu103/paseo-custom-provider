@@ -24,6 +24,7 @@ import {
   type Tone,
 } from "./primitives";
 import { LIST_QUERY_KEY } from "./queries";
+import { UsageLine } from "./usage-display";
 
 const STATUS: Record<ProviderView["status"], { label: string; tone: Tone }> = {
   active: { label: "已启用", tone: "success" },
@@ -146,6 +147,7 @@ function ProviderCard({ provider, onEdit, onDuplicate }: { provider: ProviderVie
             <MetaItem icon="KeyRound">{provider.keyHint ? `••••${provider.keyHint}` : "未填写密钥"}</MetaItem>
           ) : null}
         </View>
+        <UsageLine provider={provider} />
       </View>
 
       <Divider />

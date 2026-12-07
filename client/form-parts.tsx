@@ -42,6 +42,8 @@ export function Input({
   mono,
   editable = true,
   invalid,
+  minHeight,
+  numeric,
   accessibilityLabel,
 }: {
   value: string;
@@ -52,6 +54,9 @@ export function Input({
   mono?: boolean;
   editable?: boolean;
   invalid?: boolean;
+  /** Height of a multiline input. */
+  minHeight?: number;
+  numeric?: boolean;
   accessibilityLabel: string;
 }) {
   const colors = useColors();
@@ -68,6 +73,7 @@ export function Input({
       secureTextEntry={secure}
       multiline={multiline}
       editable={editable}
+      keyboardType={numeric ? "number-pad" : "default"}
       autoCapitalize="none"
       autoCorrect={false}
       spellCheck={false}
@@ -80,7 +86,7 @@ export function Input({
         paddingHorizontal: 12,
         paddingVertical: multiline ? 10 : 0,
         fontSize: 13,
-        ...(multiline ? { minHeight: 120, textAlignVertical: "top" as const } : { height: 38 }),
+        ...(multiline ? { minHeight: minHeight ?? 120, textAlignVertical: "top" as const } : { height: 38 }),
         ...(mono ? { fontFamily: "monospace" } : {}),
       }}
     />
