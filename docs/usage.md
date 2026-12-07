@@ -1,0 +1,180 @@
+# Custom Provider 使用文档
+
+Custom Provider 是一个 Paseo 插件，用图形界面管理 Paseo 的自定义 Provider。通过它可以把 DeepSeek、Kimi、智谱 GLM、通义千问、MiniMax，或者任意 Anthropic / OpenAI 兼容的模型服务接入 Paseo，不用手写 `config.json`。
+
+## 工作原理
+
+插件只负责把你填的信息写成 Paseo 配置里的 `agents.providers` 条目，agent 实际仍由本机的 CLI 运行：
+
+| 服务商接口 | 实际运行的 CLI | 要求 |
+| --- | --- | --- |
+| Anthropic 兼容 | Claude Code（`claude`） | 服务商提供 Anthropic Messages 接口 |
+| OpenAI 兼容 | codex | 服务商必须支持 **Responses API**。只支持 Chat Completions 的服务，codex 无法使用 |
+| ACP agent | 你指定的命令 | 任意 Agent Client Protocol agent |
+
+因此，权限模式、工具调用、会话恢复都和官方 Provider 完全一样。
+
+服务商地址和 API Key 只注入到这个 Provider 启动的进程里，**不会修改**你本机 Claude Code / codex 的登录状态和配置文件（`~/.claude`、`~/.codex/auth.json`、`~/.codex/config.toml`）。官方 Provider 和自定义 Provider 可以同时使用、互不影响。
+
+## 准备工作
+
+1. **Paseo 0.18.2 或更高版本**：daemon 和 App 都要满足。
+2. **开启插件功能**：在 Paseo 的 设置 → 插件 中打开"启用插件"。
+3. **安装对应的 CLI**：在运行 daemon 的机器上安装好 `claude`（接 Anthropic 兼容服务时）或 `codex`（接 OpenAI 兼容服务时）。插件的"测试连接"会检查 CLI 是否已安装。
+4. **准备服务商的 API Key 和接口地址**：用预设模板时，地址已经填好。
+
+## 安装
+
+在运行 daemon 的机器上执行：
+
+```bash
+paseo plugin install github:laoyu103/paseo-custom-provider
+```
+
+运行 `paseo plugin ls`，看到 `custom-providers` 的状态为 `running` 即安装成功。之后用 `paseo plugin update custom-providers` 更新。
+
+如果要修改插件代码，改为从本地目录安装。本地安装的插件，改动后运行 `paseo plugin reload custom-providers` 即可生效：
+
+```bash
+git clone https://github.com/laoyu103/paseo-custom-provider.git
+cd paseo-custom-provider
+npm install
+paseo plugin install "$PWD"
+```
+
+## 打开插件
+
+有两种方式：
+
+- 设置 → 插件 → **Custom Provider**。
+- 按 Ctrl+K（macOS 上是 Cmd+K）打开 Command Center，搜索"Custom Provider"或"自定义"：
+  - **添加 Custom Provider**：直接进入模板选择。
+  - **管理 Custom Provider**：打开管理页。
+
+## 添加 Provider
+
+### 1. 选择模板
+
+点"添加 Provider"，按服务商选择模板：
+
+- **Anthropic 兼容**：DeepSeek、Kimi（月之暗面）、智谱 GLM、通义千问（阿里云百炼）、MiniMax、自定义 Anthropic 兼容。
+- **OpenAI 兼容**：OpenAI API Key、自定义 OpenAI 兼容（如中转服务）。
+- **ACP agent**：自定义 ACP agent。
+
+模板会预填接口地址、需要的环境变量、推荐模型和思考强度，之后都可以修改。模板只在添加时选择一次，编辑时不能再更换。
+
+### 2. 连接
+
+- **端点**：有多个端点的模板需要选一个，比如 Kimi 的国内站 / 国际站，通义千问的按量付费 / Coding Plan。
+- **ID**：Paseo 中的 Provider ID，只能用小写字母、数字和连字符，并以字母开头。不能和 Paseo 内置或其它插件提供的 Provider 重名。
+- **显示名**：新建 agent 时，在 Provider 列表里显示的名字。
+- **Base URL**：服务商接口地址。OpenAI 兼容地址通常以 `/v1` 结尾。
+- **API Key**：编辑时留空表示保留已保存的密钥。
+
+### 3. 测试连接（建议每次都做）
+
+点"测试连接"，插件会依次检查三项：
+
+1. **本地 CLI**：`claude` 或 `codex` 是否已安装，以及版本号。
+2. **鉴权与模型列表**：Key 是否有效。服务商提供模型列表时，会把模型列出来。
+3. **真实请求**：用默认模型发一条最小请求。OpenAI 兼容服务按 codex 的方式测试 Responses API；如果只有 Chat Completions 可用，会明确提示"codex 无法使用"。
+
+测试成功后，服务商返回的模型会显示成一排按钮，点一下即可加入模型列表。
+
+### 4. 模型
+
+- 列表中的模型就是新建 agent 时可选的模型。
+- 点左侧圆点，可把该模型设为默认模型。
+- 服务商不提供模型列表时，在下方输入模型 ID 手动添加。
+
+### 5. 思考强度
+
+勾选新建 agent 时可选的档位，并指定默认档位。设置对这个 Provider 的所有模型生效。
+
+| 类型 | 可选档位 | 说明 |
+| --- | --- | --- |
+| Claude Code | low / medium / high / xhigh / max | 不提供 off：Paseo 只允许 Anthropic 官方模型关闭思考 |
+| codex | minimal / low / medium / high / xhigh / max / ultra | 原样传给 `reasoning_effort`，请只勾选服务商支持的档位 |
+
+DeepSeek、Kimi、GLM、MiniMax 模板按各家官方文档的建议，默认用 max。
+
+### 6. 辅助模型
+
+子代理和后台任务不一定使用主模型。如果不指定，它们可能去请求服务商没有的官方模型名，导致失败。插件会**显式写入**这些模型，默认跟随主模型，你也可以改成服务商里更便宜的模型。
+
+- **Claude Code**：子代理（`CLAUDE_CODE_SUBAGENT_MODEL`）、Haiku（后台小任务，如生成标题）、Sonnet、Opus。
+- **codex**：子代理（`agents.default_subagent_model`）、代码审查（`review_model`）、记忆提取、记忆整合。
+
+### 7. 高级（可选）
+
+- **额外环境变量**：每行一个 `KEY=VALUE`，会覆盖模板的默认值。
+- **禁用工具**：用逗号分隔，例如 `WebSearch, WebFetch`。
+- **可执行文件**：使用非 PATH 中的 `claude` / `codex` 时填写完整路径。
+
+### 8. 保存
+
+点"保存并应用"后，配置立即写入 Paseo 并生效，**不需要重启 daemon**。之后新建 agent 时，在 Provider 列表里选它，再选择模型和思考强度即可。
+
+## 管理 Provider
+
+列表中每张卡片显示状态、接口地址、模型数量、思考强度范围和密钥后四位。卡片上可以进行以下操作：
+
+- **开关**：启用或停用。停用后新建 agent 时不再显示，配置仍然保留。
+- **编辑**：修改任何设置。改 ID 时，旧条目会被自动清理。
+- **复制**：以当前设置为基础新建一个 Provider。复制**不会**带上密钥，需要重新填写。
+- **删除**：从 Paseo 配置中移除这个 Provider 和它的密钥。已在运行的 agent 不受影响。
+
+状态说明：
+
+| 状态 | 含义 |
+| --- | --- |
+| 已启用 | 可以正常使用 |
+| 已停用 | 你手动停用的 |
+| 待填写密钥 | 还没有 API Key，没有写入 Paseo 配置，点"填写密钥"补上即可 |
+| 配置缺失 | 条目在 `config.json` 里被手动删掉了，打开编辑重新保存即可恢复 |
+
+### 手写的条目
+
+如果你在 `~/.paseo/config.json` 里手写过自定义 Provider（带 `extends` 字段），它们会出现在列表下方，以虚线卡片显示，插件只读、不修改。点"纳入管理"后才能在插件里编辑。
+
+纳入管理时不会改动原条目；第一次在插件里保存后，才会按插件的格式重写。
+
+## 导入与导出
+
+- **导出**：选择要导出的 Provider，生成 JSON 后复制保存。默认**不含**密钥；勾选"包含密钥"需要二次确认，导出内容里的密钥是明文，请勿分享。
+- **导入**：粘贴 JSON 后先点"预览"，支持以下内容：
+  - 本插件导出的内容；
+  - Paseo `config.json` 中的 `agents.providers` 片段，或整个 `config.json`（只会识别其中的自定义 Provider）。
+- **ID 冲突**：逐个选择"跳过"、"覆盖"或"改名导入"。Paseo 内置和其它插件提供的 Provider 不能覆盖，只能改名导入。
+- **没有密钥的条目**：导入后显示为"待填写密钥"，补上密钥后才会生效。
+
+## 数据与安全
+
+| 内容 | 位置 |
+| --- | --- |
+| Provider 配置和 API Key | `~/.paseo/config.json` 的 `agents.providers.<id>.env`，文件权限 600 |
+| 插件管理的 Provider 清单（**不含**密钥） | `~/.paseo/plugin-data/custom-providers/state.json`，权限 600 |
+
+补充说明：
+
+- 插件通过 Paseo daemon 的配置接口写入配置，由 daemon 负责校验和保存。
+- 完整的 API Key 只在 daemon 一侧使用，App 界面上只能看到后四位。
+- "测试连接"的请求从 daemon 所在机器直接发往你填写的服务商地址。
+- 如果你用 dotfiles 仓库同步 `~/.paseo/config.json`，里面的密钥也会被一起同步。
+
+## 常见问题
+
+**Q：OpenAI 兼容服务测试提示"不支持 Responses API"。**
+新版 codex 只支持 Responses API。这类只支持 Chat Completions 的服务无法通过 codex 使用，可以改用 Paseo 的 OpenCode Provider 接入。
+
+**Q：保存后，新建 agent 时看不到这个 Provider。**
+检查卡片状态是否为"已启用"。如果显示"待填写密钥"，说明缺少密钥，还没有写入配置。也可以到 设置 → Providers 确认它是否被关闭。
+
+**Q：agent 报错找不到模型。**
+确认模型 ID 和服务商文档一致，并检查"辅助模型"是否指向了服务商真实存在的模型。
+
+**Q：codex 会改我的 `~/.codex/config.toml` 吗？**
+自定义 Provider 默认和官方 codex 共用 `~/.codex` 目录。codex 第一次在某个目录启动时，会像平常一样写入该目录的项目信任记录（`[projects."..."] trust_level = "trusted"`）。服务商相关的设置只通过启动参数传入，不会写进这个文件，也不会改变官方 codex 的默认服务商和登录状态。
+
+**Q：卸载插件后，已添加的 Provider 还在吗？**
+在。它们是普通的 Paseo 配置条目，卸载插件不影响使用，只是不能再用插件界面管理。

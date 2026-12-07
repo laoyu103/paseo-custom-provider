@@ -1,0 +1,117 @@
+import { useRpc, type PluginHostProps } from "@getpaseo/plugin/client";
+import { Loading, ScrollView } from "@getpaseo/plugin/client/ui";
+import { useQuery } from "@tanstack/react-query";
+import { useMemo, useState } from "react";
+import { View } from "react-native";
+import { listRpc } from "../shared/rpc";
+import type { ProviderView } from "../shared/types";
+import { ExportView, ImportView } from "./import-export";
+import { Button, Card, errorMessage, ErrorText, LookProvider } from "./primitives";
+import { ProviderEditor, type EditorTarget } from "./provider-editor";
+import { ProviderList } from "./provider-list";
+import { LIST_QUERY_KEY } from "./queries";
+import { TemplatePicker } from "./template-picker";
+
+type Page =
+  | { kind: "list" }
+  | { kind: "pick" }
+  | { kind: "editor"; target: EditorTarget }
+  | { kind: "import" }
+  | { kind: "export" };
+
+function editorKey(target: EditorTarget): string {
+  return target.kind === "new" ? `new:${target.templateId}` : `${target.kind}:${target.provider.id}`;
+}
+
+function ManagerBody({ initialAction }: { initialAction?: string }) {
+  const list = useRpc(listRpc);
+  const query = useQuery({ queryKey: LIST_QUERY_KEY, queryFn: () => list({}) });
+  const [page, setPage] = useState<Page>(() => (initialAction === "new" ? { kind: "pick" } : { kind: "list" }));
+  const back = () => setPage({ kind: "list" });
+
+  const takenIds = useMemo(() => {
+    const data = query.data;
+    if (!data) return new Set<string>();
+    return new Set([...data.managed.map((provider) => provider.id), ...data.reservedIds]);
+  }, [query.data]);
+
+  if (query.isPending) return <Loading />;
+  if (query.error) {
+    return (
+      <Card>
+        <View style={{ padding: 16, gap: 12 }}>
+          <ErrorText>无法读取 Provider 配置：{errorMessage(query.error)}</ErrorText>
+          <View style={{ alignItems: "flex-start" }}>
+            <Button icon="RefreshCw" label="重试" onPress={() => query.refetch()} />
+          </View>
+        </View>
+      </Card>
+    );
+  }
+
+  const data = query.data;
+  switch (page.kind) {
+    case "pick":
+      return (
+        <TemplatePicker
+          onPick={(templateId) => setPage({ kind: "editor", target: { kind: "new", templateId } })}
+          onCancel={back}
+        />
+      );
+    case "editor":
+      return <ProviderEditor key={editorKey(page.target)} target={page.target} takenIds={takenIds} onClose={back} />;
+    case "import":
+      return <ImportView onClose={back} />;
+    case "export":
+      return <ExportView providers={data.managed} onClose={back} />;
+    default:
+      return (
+        <ProviderList
+          managed={data.managed}
+          unmanaged={data.unmanaged}
+          onAdd={() => setPage({ kind: "pick" })}
+          onEdit={(provider: ProviderView) => setPage({ kind: "editor", target: { kind: "edit", provider } })}
+          onDuplicate={(provider: ProviderView) => setPage({ kind: "editor", target: { kind: "duplicate", provider } })}
+          onImport={() => setPage({ kind: "import" })}
+          onExport={() => setPage({ kind: "export" })}
+        />
+      );
+  }
+}
+
+/**
+ * `embedded` is the Settings > Plugins page, which already pads and scrolls its content; the
+ * standalone screen opened from the Command Center needs its own.
+ */
+export function Manager({
+  theme,
+  layout,
+  initialAction,
+  embedded,
+}: PluginHostProps & { initialAction?: string; embedded?: boolean }) {
+  const body = <ManagerBody initialAction={initialAction} />;
+  if (embedded) {
+    return (
+      <LookProvider theme={theme} layout={layout}>
+        <View style={{ paddingTop: 4, paddingBottom: 24 }}>{body}</View>
+      </LookProvider>
+    );
+  }
+  return (
+    <LookProvider theme={theme} layout={layout}>
+      <ScrollView style={{ flex: 1, backgroundColor: theme.colors.surface0 }}>
+        <View
+          style={{
+            paddingHorizontal: layout.compact ? 16 : 24,
+            paddingVertical: layout.compact ? 16 : 20,
+            maxWidth: 880,
+            width: "100%",
+            alignSelf: "center",
+          }}
+        >
+          {body}
+        </View>
+      </ScrollView>
+    </LookProvider>
+  );
+}
