@@ -1,6 +1,12 @@
 import { findTemplate } from "../shared/templates";
 import type { ModelEntry, Protocol, StoredProvider, Thinking } from "../shared/types";
-import { AuxModelsSchema, defaultThinking, StoredProviderSchema, THINKING_LEVELS } from "../shared/types";
+import {
+  AuxModelsSchema,
+  defaultThinking,
+  effectiveContextWindow,
+  StoredProviderSchema,
+  THINKING_LEVELS,
+} from "../shared/types";
 
 /** A provider entry under `agents.providers` in Paseo's config.json. */
 export interface ProviderEntry {
@@ -39,9 +45,9 @@ export function normalizeBaseUrl(url: string): string {
   return url.trim().replace(/\/+$/, "");
 }
 
-function toml(value: string): string {
-  // TOML basic strings accept JSON string escapes.
-  return JSON.stringify(value);
+function toml(value: string | number): string {
+  // Numbers stay bare; TOML basic strings accept JSON string escapes.
+  return typeof value === "number" ? String(value) : JSON.stringify(value);
 }
 
 function modelList(provider: StoredProvider): ProviderEntry["models"] {
@@ -87,6 +93,8 @@ export function buildEntry(provider: StoredProvider, key: string | null): Provid
       env.ANTHROPIC_DEFAULT_HAIKU_MODEL = aux(provider.aux.haiku);
       env.CLAUDE_CODE_SUBAGENT_MODEL = aux(provider.aux.subagent);
     }
+    const window = effectiveContextWindow(provider.models);
+    if (window !== null) env[CLAUDE_WINDOW_VAR] = String(window);
     entry.env = { ...env, ...provider.extraEnv };
     if (provider.executable) entry.command = [provider.executable];
     return entry;
@@ -96,7 +104,7 @@ export function buildEntry(provider: StoredProvider, key: string | null): Provid
     entry.extends = "codex";
     const id = provider.id;
     const keyVar = keyVarFor("openai", id)!;
-    const overrides: [string, string][] = [
+    const overrides: [string, string | number][] = [
       ["model_provider", id],
       [`model_providers.${id}.name`, provider.label],
       [`model_providers.${id}.base_url`, normalizeBaseUrl(provider.baseUrl)],
@@ -111,6 +119,8 @@ export function buildEntry(provider: StoredProvider, key: string | null): Provid
         ["memories.consolidation_model", aux(provider.aux.memoryConsolidation)],
       );
     }
+    const window = effectiveContextWindow(provider.models);
+    if (window !== null) overrides.push(["model_context_window", window]);
     entry.command = [
       provider.executable || "codex",
       ...overrides.flatMap(([path, value]) => ["-c", `${path}=${toml(value)}`]),
@@ -125,7 +135,17 @@ export function buildEntry(provider: StoredProvider, key: string | null): Provid
   return entry;
 }
 
+/** Claude Code's auto-compact window, as the vendors' Claude Code guides set it. */
+const CLAUDE_WINDOW_VAR = "CLAUDE_CODE_AUTO_COMPACT_WINDOW";
+
+/** Applies a provider-wide window read back from an entry to every model. */
+function withWindow<T extends { contextWindow?: number }>(models: T[], raw: string | undefined): T[] {
+  const window = raw ? Number.parseInt(raw, 10) : Number.NaN;
+  return Number.isFinite(window) && window >= 1_000 ? models.map((model) => ({ ...model, contextWindow: window })) : models;
+}
+
 const ANTHROPIC_MANAGED_ENV = new Set([
+  CLAUDE_WINDOW_VAR,
   "ANTHROPIC_BASE_URL",
   ANTHROPIC_KEY_VAR,
   "ANTHROPIC_API_KEY",
@@ -180,7 +200,7 @@ export function parseEntry(
     label: entry.label || id,
     enabled: entry.enabled !== false,
     disallowedTools: Array.isArray(entry.disallowedTools) ? entry.disallowedTools : [],
-    models: (entry.models ?? []).map((model) => ({
+    models: (entry.models ?? []).map((model): ModelEntry => ({
       id: model.id,
       ...(model.label && model.label !== model.id ? { label: model.label } : {}),
     })),
@@ -205,6 +225,7 @@ export function parseEntry(
       endpointId: "custom",
       protocol: "anthropic",
       baseUrl: env.ANTHROPIC_BASE_URL ?? "",
+      models: withWindow(base.models, env[CLAUDE_WINDOW_VAR]),
       aux: {
         ...base.aux,
         opus: pick("ANTHROPIC_DEFAULT_OPUS_MODEL"),
@@ -238,6 +259,7 @@ export function parseEntry(
       endpointId: "custom",
       protocol: "openai",
       baseUrl,
+      models: withWindow(base.models, overrides.get("model_context_window")),
       aux: {
         ...base.aux,
         subagent: pick("agents.default_subagent_model"),

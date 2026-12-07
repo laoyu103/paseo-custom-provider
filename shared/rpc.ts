@@ -90,3 +90,10 @@ export const usageTestRpc = defineRpc({
   }),
   output: z.object({ result: UsageResultSchema, raw: z.string().nullable(), url: z.string().nullable() }),
 });
+
+export const builtinModelsRpc = defineRpc({
+  name: "models.builtin",
+  input: z.object({ protocol: ProtocolSchema, executable: z.string() }),
+  /** Models the local CLI already has metadata for, with its own context window. */
+  output: z.object({ models: z.array(z.object({ id: z.string(), contextWindow: z.number().nullable() })) }),
+});

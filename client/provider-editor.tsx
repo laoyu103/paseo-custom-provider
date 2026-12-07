@@ -1,12 +1,13 @@
 import { useRpc } from "@getpaseo/plugin/client";
 import { Icon, SettingsSelect, useToast } from "@getpaseo/plugin/client/ui";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Pressable, View } from "react-native";
-import { saveRpc, testRpc } from "../shared/rpc";
+import { builtinModelsRpc, saveRpc, testRpc } from "../shared/rpc";
 import { findTemplate, PROTOCOL_LABELS, TEMPLATES, type ProviderTemplate } from "../shared/templates";
 import {
   AuxModelsSchema,
+  DEFAULT_CONTEXT_WINDOW,
   defaultThinking,
   PROVIDER_ID_PATTERN,
   THINKING_LEVELS,
@@ -39,6 +40,7 @@ import {
   useColors,
   useLook,
 } from "./primitives";
+import { ModelList, parseContext, type ModelDraft } from "./model-list";
 import { LIST_QUERY_KEY } from "./queries";
 import { USAGE_QUERY_KEY } from "./usage-display";
 import { UsagePanel, usageConfigFrom, usageDraftFrom, type UsageDraft } from "./usage-panel";
@@ -55,7 +57,7 @@ interface Draft {
   endpointId: string;
   baseUrl: string;
   apiKey: string;
-  models: { id: string; label?: string }[];
+  models: ModelDraft[];
   defaultModel: string;
   aux: AuxModels;
   thinking: Thinking;
@@ -93,7 +95,7 @@ function fromTemplate(template: ProviderTemplate, taken: ReadonlySet<string>): D
     endpointId: endpoint.id,
     baseUrl: endpoint.baseUrl,
     apiKey: "",
-    models: template.recommendedModels.map((id) => ({ id })),
+    models: template.recommendedModels.map((id) => ({ id, contextText: String(DEFAULT_CONTEXT_WINDOW) })),
     defaultModel: template.recommendedModels[0] ?? "",
     aux: AuxModelsSchema.parse(template.defaultAux ?? {}),
     thinking: templateThinking(template),
@@ -114,7 +116,11 @@ function fromProvider(provider: StoredProvider): Draft {
     endpointId: provider.endpointId,
     baseUrl: provider.baseUrl,
     apiKey: "",
-    models: provider.models,
+    models: provider.models.map((model) => ({
+      id: model.id,
+      ...(model.label ? { label: model.label } : {}),
+      contextText: model.contextWindow ? String(model.contextWindow) : "",
+    })),
     defaultModel: provider.defaultModel,
     aux: provider.aux,
     thinking: provider.thinking ?? defaultThinking(provider.protocol),
@@ -218,60 +224,6 @@ function TestArea({
   );
 }
 
-function ModelRow({
-  id,
-  isDefault,
-  onDefault,
-  onRemove,
-}: {
-  id: string;
-  isDefault: boolean;
-  onDefault(): void;
-  onRemove(): void;
-}) {
-  const colors = useColors();
-  return (
-    <Row
-      gap={10}
-      style={{
-        paddingHorizontal: 12,
-        height: 42,
-        borderRadius: RADIUS.control,
-        borderWidth: 1,
-        borderColor: isDefault ? tint(colors.accent, 0.5) : colors.border,
-        backgroundColor: isDefault ? tint(colors.accent, 0.06) : colors.surface0,
-      }}
-    >
-      <Pressable
-        accessibilityRole="radio"
-        accessibilityLabel={`设 ${id} 为默认模型`}
-        accessibilityState={{ checked: isDefault }}
-        onPress={onDefault}
-        style={{ flexDirection: "row", alignItems: "center", gap: 10, flex: 1 }}
-      >
-        <View
-          style={{
-            width: 16,
-            height: 16,
-            borderRadius: 8,
-            borderWidth: isDefault ? 5 : 1.5,
-            borderColor: isDefault ? colors.accent : colors.foregroundMuted,
-          }}
-        />
-        <Body mono size={13} numberOfLines={1}>
-          {id}
-        </Body>
-        {isDefault ? (
-          <Body muted size={11}>
-            默认
-          </Body>
-        ) : null}
-      </Pressable>
-      <IconButton icon="X" label={`移除 ${id}`} onPress={onRemove} />
-    </Row>
-  );
-}
-
 function ThinkingPanel({
   protocol,
   thinking,
@@ -346,6 +298,7 @@ export function ProviderEditor({
   const queryClient = useQueryClient();
   const save = useRpc(saveRpc);
   const test = useRpc(testRpc);
+  const builtinModels = useRpc(builtinModelsRpc);
   const editing = target.kind === "edit" ? target.provider : null;
   const otherIds = useMemo(() => {
     const ids = new Set(takenIds);
@@ -369,6 +322,32 @@ export function ProviderEditor({
       : null;
   const keyStored = editing?.keyHint ?? null;
   const modelIds = new Set(draft.models.map((model) => model.id));
+  const catalog = useQuery({
+    queryKey: ["custom-providers", "builtin-models", protocol, draft.executable.trim()],
+    queryFn: () => builtinModels({ protocol, executable: draft.executable.trim() }),
+    enabled: protocol === "openai",
+    staleTime: 10 * 60_000,
+  });
+  const builtin = useMemo(
+    () => new Map((catalog.data?.models ?? []).map((model) => [model.id, model.contextWindow] as const)),
+    [catalog.data],
+  );
+  // Once codex's catalog arrives, models it does not know and that have no size get the default.
+  // Runs once per editor, so a size the user clears afterwards stays cleared.
+  const filledDefaults = useRef(false);
+  useEffect(() => {
+    if (filledDefaults.current || !catalog.data) return;
+    filledDefaults.current = true;
+    setDraft((current) => ({
+      ...current,
+      models: current.models.map((model) =>
+        model.contextText || builtin.has(model.id) ? model : { ...model, contextText: String(DEFAULT_CONTEXT_WINDOW) },
+      ),
+    }));
+  }, [catalog.data, builtin]);
+  const contextError = draft.models.some((model) => Number.isNaN(parseContext(model.contextText)))
+    ? "上下文大小格式不对：填 token 数，例如 128000、128k、1m"
+    : null;
 
   const changeEndpoint = (endpointId: string) => {
     const endpoint = template.endpoints.find((item) => item.id === endpointId);
@@ -381,7 +360,7 @@ export function ProviderEditor({
     if (!trimmed || modelIds.has(trimmed)) return;
     setDraft((current) => ({
       ...current,
-      models: [...current.models, { id: trimmed }],
+      models: [...current.models, { id: trimmed, contextText: builtin.has(trimmed) ? "" : String(DEFAULT_CONTEXT_WINDOW) }],
       defaultModel: current.defaultModel || trimmed,
     }));
   };
@@ -428,7 +407,14 @@ export function ProviderEditor({
         protocol,
         baseUrl: draft.baseUrl.trim(),
         apiKey: draft.apiKey.trim() || undefined,
-        models: draft.models,
+        models: draft.models.map((model) => {
+          const contextWindow = parseContext(model.contextText);
+          return {
+            id: model.id,
+            ...(model.label ? { label: model.label } : {}),
+            ...(contextWindow !== undefined && !Number.isNaN(contextWindow) ? { contextWindow } : {}),
+          };
+        }),
         defaultModel: draft.defaultModel,
         aux: draft.aux,
         thinking: draft.thinking,
@@ -566,24 +552,28 @@ export function ProviderEditor({
       </Panel>
 
       {protocol !== "acp" ? (
-        <Panel icon="Boxes" title="模型" description="点左侧圆点设为默认模型；新建 agent 时可在这些模型中选择">
+        <Panel icon="Boxes" title="模型" description="点圆点设为默认模型；新建 agent 时按这里的顺序列出">
           {draft.models.length === 0 ? (
             <Body muted size={12}>
               还没有模型。先测试连接获取服务商的模型列表，或在下方手动添加。
             </Body>
           ) : (
-            <View style={{ gap: 6 }}>
-              {draft.models.map((model) => (
-                <ModelRow
-                  key={model.id}
-                  id={model.id}
-                  isDefault={model.id === draft.defaultModel}
-                  onDefault={() => update({ defaultModel: model.id })}
-                  onRemove={() => removeModel(model.id)}
-                />
-              ))}
-            </View>
+            <ModelList
+              models={draft.models}
+              defaultModel={draft.defaultModel}
+              builtin={builtin}
+              onChange={(models) => update({ models })}
+              onDefault={(id) => update({ defaultModel: id })}
+              onRemove={removeModel}
+            />
           )}
+          {contextError ? (
+            <ErrorText>{contextError}</ErrorText>
+          ) : draft.models.length > 0 ? (
+            <Body muted size={12}>
+              {protocol === "openai" ? "codex" : "Claude Code"} 只能为整个会话设置一个上下文大小，实际使用已填写值中的最小值；留空表示使用 CLI 自带的值。拖动左侧手柄可调整模型顺序。
+            </Body>
+          ) : null}
           <Row gap={8}>
             <View style={{ flex: 1 }}>
               <Input accessibilityLabel="新模型 ID" value={newModel} onChangeText={setNewModel} placeholder="输入模型 ID 后添加" mono />
@@ -710,7 +700,7 @@ export function ProviderEditor({
               icon="Check"
               label="保存并应用"
               busy={saving.isPending}
-              disabled={!!idError || !!env.error}
+              disabled={!!idError || !!env.error || !!contextError}
               onPress={() => saving.mutate()}
             />
           </Row>
