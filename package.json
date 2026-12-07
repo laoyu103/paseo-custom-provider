@@ -2,6 +2,10 @@
   "name": "custom-providers",
   "private": true,
   "version": "0.0.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/laoyu103/paseo-custom-provider.git"
+  },
   "files": [
     "paseo-plugin.json",
     "OVERVIEW.md",

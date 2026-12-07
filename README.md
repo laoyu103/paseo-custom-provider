@@ -2,6 +2,12 @@
 
 用图形界面管理 Paseo 的自定义 Provider：把 DeepSeek、Kimi、智谱 GLM、通义千问、MiniMax，或任意 Anthropic / OpenAI 兼容的模型服务接入 Paseo，通过本机的 Claude Code 或 codex 运行。
 
+```bash
+paseo plugin install github:laoyu103/paseo-custom-provider
+```
+
+需要 Paseo 0.18.2 或更高版本，并在 设置 → 插件 中打开"启用插件"。
+
 - **使用文档**：[docs/usage.md](docs/usage.md)
 - **需求与设计决策**：[docs/requirements.md](docs/requirements.md)
 

@@ -28,15 +28,19 @@ Custom Provider 是一个 Paseo 插件，用图形界面管理 Paseo 的自定�
 在运行 daemon 的机器上执行：
 
 ```bash
-git clone <本仓库地址> paseo-custom-provider
+paseo plugin install github:laoyu103/paseo-custom-provider
+```
+
+运行 `paseo plugin ls`，看到 `custom-providers` 的状态为 `running` 即安装成功。之后用 `paseo plugin update custom-providers` 更新。
+
+如果要修改插件代码，改为从本地目录安装。本地安装的插件，改动后运行 `paseo plugin reload custom-providers` 即可生效：
+
+```bash
+git clone https://github.com/laoyu103/paseo-custom-provider.git
 cd paseo-custom-provider
 npm install
 paseo plugin install "$PWD"
 ```
-
-运行 `paseo plugin ls`，看到 `custom-providers` 的状态为 `running` 即安装成功。
-
-更新时先 `git pull`，再运行 `paseo plugin reload custom-providers`。
 
 ## 打开插件
 
