@@ -124,7 +124,7 @@ export function joinCommand(args: string[]): string {
 
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
-export function parseEnv(text: string): { env: Record<string, string>; error: string | null } {
+export function parseEnv(text: string): { env: Record<string, string>; badLine: number | null } {
   const env: Record<string, string> = {};
   const lines = text.split("\n");
   for (let index = 0; index < lines.length; index += 1) {
@@ -132,10 +132,10 @@ export function parseEnv(text: string): { env: Record<string, string>; error: st
     if (!line || line.startsWith("#")) continue;
     const separator = line.indexOf("=");
     const name = separator > 0 ? line.slice(0, separator).trim() : "";
-    if (!ENV_NAME.test(name)) return { env, error: `第 ${index + 1} 行格式应为 KEY=VALUE` };
+    if (!ENV_NAME.test(name)) return { env, badLine: index + 1 };
     env[name] = line.slice(separator + 1).trim();
   }
-  return { env, error: null };
+  return { env, badLine: null };
 }
 
 export function formatEnv(env: Record<string, string>): string {

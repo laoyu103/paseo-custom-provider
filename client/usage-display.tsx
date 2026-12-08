@@ -7,6 +7,7 @@ import { usageQueryRpc } from "../shared/rpc";
 import type { ProviderView } from "../shared/types";
 import { formatAmount } from "../shared/usage";
 import { errorMessage, useColors } from "./primitives";
+import { useI18n } from "./strings";
 
 export const USAGE_QUERY_KEY = ["custom-providers", "usage"] as const;
 
@@ -16,20 +17,21 @@ export const USAGE_QUERY_KEY = ["custom-providers", "usage"] as const;
  */
 export function useProviderUsage(provider: ProviderView) {
   const query = useRpc(usageQueryRpc);
+  const { lang } = useI18n();
   const queryClient = useQueryClient();
   const enabled = provider.usage?.enabled === true && provider.status !== "needs_key";
   const intervalMs = (provider.usage?.intervalMin ?? 0) * 60_000;
   const key = [...USAGE_QUERY_KEY, provider.id];
   const usage = useQuery({
     queryKey: key,
-    queryFn: async () => (await query({ id: provider.id, force: false })).result,
+    queryFn: async () => (await query({ id: provider.id, force: false, lang })).result,
     enabled,
     refetchInterval: intervalMs > 0 ? intervalMs : false,
     staleTime: intervalMs > 0 ? intervalMs : Infinity,
     retry: false,
   });
   const refresh = useMutation({
-    mutationFn: async () => (await query({ id: provider.id, force: true })).result,
+    mutationFn: async () => (await query({ id: provider.id, force: true, lang })).result,
     onSuccess: (result) => queryClient.setQueryData(key, result),
   });
   return { enabled, usage, refresh };
@@ -51,6 +53,7 @@ function amountColor(background: string): string {
  */
 export function UsageLine({ provider, compact }: { provider: ProviderView; compact?: boolean }) {
   const colors = useColors();
+  const { t } = useI18n();
   const { enabled, usage, refresh } = useProviderUsage(provider);
   if (!enabled) return null;
 
@@ -65,23 +68,23 @@ export function UsageLine({ provider, compact }: { provider: ProviderView; compa
     content = errorMessage(error);
     tone = colors.statusDanger;
   } else if (result === undefined) {
-    content = "查询中…";
+    content = t("usage.querying");
   } else if (result === null) {
-    content = "点击刷新查询余额";
+    content = t("usage.pressRefresh");
   } else if (!result.ok) {
-    content = result.message || "查询失败";
+    content = result.message || t("usage.failed");
     tone = colors.statusWarning;
   } else {
     tone = colors.foreground;
     const remaining =
       result.remaining !== undefined ? (
         <>
-          余额 <Text style={teal}>{formatAmount(result.remaining, result.unit)}</Text>
+          {t("usage.balance")} <Text style={teal}>{formatAmount(result.remaining, result.unit)}</Text>
         </>
       ) : null;
     const quota =
       result.used !== undefined && result.total !== undefined
-        ? `已用 ${formatAmount(result.used, result.unit)} / ${formatAmount(result.total, result.unit)}`
+        ? t("usage.used", { used: formatAmount(result.used, result.unit), total: formatAmount(result.total, result.unit) })
         : null;
     if (compact) {
       content = remaining ?? quota ?? "—";
@@ -92,7 +95,7 @@ export function UsageLine({ provider, compact }: { provider: ProviderView; compa
           {remaining}
           {remaining && quota ? " · " : ""}
           {quota}
-          {!remaining && !quota ? "查询成功，但没有返回余额" : ""}
+          {!remaining && !quota ? t("usage.noBalance") : ""}
         </>
       );
     }
@@ -112,7 +115,7 @@ export function UsageLine({ provider, compact }: { provider: ProviderView; compa
       ) : null}
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={`刷新 ${provider.label} 的余额`}
+        accessibilityLabel={t("usage.refresh", { name: provider.label })}
         disabled={busy}
         onPress={() => refresh.mutate()}
         hitSlop={8}

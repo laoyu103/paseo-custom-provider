@@ -10,6 +10,7 @@ import { Button, Card, errorMessage, ErrorText, LookProvider } from "./primitive
 import { ProviderEditor, type EditorTarget } from "./provider-editor";
 import { ProviderList } from "./provider-list";
 import { LIST_QUERY_KEY } from "./queries";
+import { useI18n } from "./strings";
 import { TemplatePicker } from "./template-picker";
 
 type Page =
@@ -30,6 +31,7 @@ export interface ManagerEntry {
 }
 
 function ManagerBody({ entry }: { entry: ManagerEntry }) {
+  const { t } = useI18n();
   const list = useRpc(listRpc);
   const query = useQuery({ queryKey: LIST_QUERY_KEY, queryFn: () => list({}) });
   const [page, setPage] = useState<Page>(() => (entry.action === "new" ? { kind: "pick" } : { kind: "list" }));
@@ -55,9 +57,9 @@ function ManagerBody({ entry }: { entry: ManagerEntry }) {
     return (
       <Card>
         <View style={{ padding: 16, gap: 12 }}>
-          <ErrorText>无法读取 Provider 配置：{errorMessage(query.error)}</ErrorText>
+          <ErrorText>{t("manager.loadFailed", { error: errorMessage(query.error) })}</ErrorText>
           <View style={{ alignItems: "flex-start" }}>
-            <Button icon="RefreshCw" label="重试" onPress={() => query.refetch()} />
+            <Button icon="RefreshCw" label={t("common.retry")} onPress={() => query.refetch()} />
           </View>
         </View>
       </Card>

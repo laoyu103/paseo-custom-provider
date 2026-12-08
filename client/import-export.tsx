@@ -3,6 +3,7 @@ import { copyText, Modal, useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { View } from "react-native";
+import { pick } from "../shared/i18n";
 import { exportRpc, importApplyRpc, importPreviewRpc } from "../shared/rpc";
 import { PROTOCOL_LABELS } from "../shared/templates";
 import { PROVIDER_ID_PATTERN, type ImportDecision, type ImportPreviewItem, type ProviderView } from "../shared/types";
@@ -24,11 +25,13 @@ import {
   Toggle,
 } from "./primitives";
 import { LIST_QUERY_KEY } from "./queries";
+import { useI18n } from "./strings";
 
 function PageHeader({ title, subtitle, onBack }: { title: string; subtitle: string; onBack(): void }) {
+  const { t } = useI18n();
   return (
     <Row gap={12}>
-      <IconButton icon="ArrowLeft" label="返回列表" onPress={onBack} />
+      <IconButton icon="ArrowLeft" label={t("common.back")} onPress={onBack} />
       <View style={{ flex: 1, gap: 2 }}>
         <Heading>{title}</Heading>
         <Body muted size={12}>
@@ -40,6 +43,7 @@ function PageHeader({ title, subtitle, onBack }: { title: string; subtitle: stri
 }
 
 export function ExportView({ providers, onClose }: { providers: ProviderView[]; onClose(): void }) {
+  const { t } = useI18n();
   const toast = useToast();
   const runExport = useRpc(exportRpc);
   const [selected, setSelected] = useState<Set<string>>(() => new Set(providers.map((provider) => provider.id)));
@@ -59,8 +63,8 @@ export function ExportView({ providers, onClose }: { providers: ProviderView[]; 
 
   return (
     <View style={{ gap: 16 }}>
-      <PageHeader title="导出" subtitle="生成 JSON，可在其它机器上用「导入」恢复" onBack={onClose} />
-      <Panel icon="ListChecks" title="选择 Provider" description={`已选 ${selected.size} / ${providers.length}`}>
+      <PageHeader title={t("export.title")} subtitle={t("export.subtitle")} onBack={onClose} />
+      <Panel icon="ListChecks" title={t("export.select")} description={t("export.selected", { count: selected.size, total: providers.length })}>
         <View style={{ gap: 10 }}>
           {providers.map((provider) => (
             <Row key={provider.id} gap={12}>
@@ -71,18 +75,22 @@ export function ExportView({ providers, onClose }: { providers: ProviderView[]; 
                   {provider.id}
                 </Body>
               </View>
-              <Toggle label={`导出 ${provider.label}`} value={selected.has(provider.id)} onValueChange={(value) => toggle(provider.id, value)} />
+              <Toggle
+                label={t("export.toggle", { name: provider.label })}
+                value={selected.has(provider.id)}
+                onValueChange={(value) => toggle(provider.id, value)}
+              />
             </Row>
           ))}
         </View>
       </Panel>
       <Panel
         icon="KeyRound"
-        title="包含密钥"
-        description="默认不导出 API Key。包含后导出内容里是明文，请勿分享"
+        title={t("export.keys")}
+        description={t("export.keysHint")}
         trailing={
           <Toggle
-            label="包含密钥"
+            label={t("export.keys")}
             value={includeKeys}
             onValueChange={(value) => {
               exporting.reset();
@@ -96,7 +104,7 @@ export function ExportView({ providers, onClose }: { providers: ProviderView[]; 
         <Button
           variant="primary"
           icon="FileJson"
-          label="生成导出内容"
+          label={t("export.generate")}
           disabled={selected.size === 0}
           busy={exporting.isPending}
           onPress={() => exporting.mutate()}
@@ -106,33 +114,33 @@ export function ExportView({ providers, onClose }: { providers: ProviderView[]; 
       {exporting.data ? (
         <Panel
           icon="FileJson"
-          title={`导出内容 · ${exporting.data.count} 个 Provider`}
-          description={includeKeys ? "含明文密钥" : "不含密钥"}
+          title={t("export.output", { count: exporting.data.count })}
+          description={includeKeys ? t("export.withKeys") : t("export.withoutKeys")}
           trailing={
             <Button
               size="sm"
               icon="Copy"
-              label="复制"
+              label={t("common.copy")}
               onPress={() =>
                 copyText(exporting.data!.json).then(
-                  () => toast.show("已复制到剪贴板", { variant: "success" }),
+                  () => toast.show(t("export.copied"), { variant: "success" }),
                   (error) => toast.error(errorMessage(error)),
                 )
               }
             />
           }
         >
-          <Input accessibilityLabel="导出内容" value={exporting.data.json} onChangeText={() => {}} multiline mono editable={false} />
+          <Input accessibilityLabel={t("export.title")} value={exporting.data.json} onChangeText={() => {}} multiline mono editable={false} />
         </Panel>
       ) : null}
-      <Modal title="导出明文密钥？" open={confirmKeys} onOpenChange={setConfirmKeys}>
+      <Modal title={t("export.confirmTitle")} open={confirmKeys} onOpenChange={setConfirmKeys}>
         <Modal.Content>
-          <Body>导出内容会包含每个 Provider 的 API Key 明文，拿到这段内容的人都能使用这些密钥。</Body>
+          <Body>{t("export.confirmBody")}</Body>
           <Row style={{ justifyContent: "flex-end" }}>
-            <Button label="取消" onPress={() => setConfirmKeys(false)} />
+            <Button label={t("common.cancel")} onPress={() => setConfirmKeys(false)} />
             <Button
               variant="primary"
-              label="包含密钥"
+              label={t("export.confirm")}
               onPress={() => {
                 setIncludeKeys(true);
                 setConfirmKeys(false);
@@ -158,10 +166,11 @@ function DecisionCard({
   newId: string;
   onChange(choice: DecisionChoice, newId: string): void;
 }) {
+  const { t, lang } = useI18n();
   const options = [
-    { label: "跳过", value: "skip" as const },
-    ...(item.overwritable ? [{ label: "覆盖", value: "overwrite" as const }] : []),
-    { label: "改名导入", value: "rename" as const },
+    { label: t("import.skip"), value: "skip" as const },
+    ...(item.overwritable ? [{ label: t("import.overwrite"), value: "overwrite" as const }] : []),
+    { label: t("import.rename"), value: "rename" as const },
   ];
   return (
     <Card>
@@ -171,21 +180,21 @@ function DecisionCard({
           <View style={{ flex: 1, gap: 2 }}>
             <Title size={14}>{item.label}</Title>
             <Body muted size={12}>
-              {item.id} · {PROTOCOL_LABELS[item.protocol]}
+              {item.id} · {pick(PROTOCOL_LABELS[item.protocol], lang)}
             </Body>
           </View>
           <Row gap={6}>
-            {!item.hasKey ? <Pill label="无密钥" tone="warning" /> : null}
-            {item.conflict ? <Pill label="ID 冲突" tone="danger" dot /> : <Pill label="新增" tone="success" dot />}
+            {!item.hasKey ? <Pill label={t("import.noKey")} tone="warning" /> : null}
+            {item.conflict ? <Pill label={t("import.conflict")} tone="danger" dot /> : <Pill label={t("import.new")} tone="success" dot />}
           </Row>
         </Row>
         {item.conflict ? (
           <View style={{ gap: 10 }}>
             <Segmented value={choice} options={options} onChange={(value) => onChange(value, newId)} />
             {choice === "rename" ? (
-              <Field label="新 ID" error={PROVIDER_ID_PATTERN.test(newId) ? null : "只能用小写字母、数字和连字符，且以字母开头"}>
+              <Field label={t("import.newId")} error={PROVIDER_ID_PATTERN.test(newId) ? null : t("editor.idInvalid")}>
                 <Input
-                  accessibilityLabel={`${item.id} 的新 ID`}
+                  accessibilityLabel={t("import.newIdOf", { id: item.id })}
                   value={newId}
                   onChangeText={(text) => onChange(choice, text.toLowerCase())}
                   invalid={!PROVIDER_ID_PATTERN.test(newId)}
@@ -201,6 +210,7 @@ function DecisionCard({
 }
 
 export function ImportView({ onClose }: { onClose(): void }) {
+  const { t, lang } = useI18n();
   const toast = useToast();
   const queryClient = useQueryClient();
   const preview = useRpc(importPreviewRpc);
@@ -209,7 +219,7 @@ export function ImportView({ onClose }: { onClose(): void }) {
   const [choices, setChoices] = useState<Record<string, { choice: DecisionChoice; newId: string }>>({});
 
   const previewing = useMutation({
-    mutationFn: () => preview({ json }),
+    mutationFn: () => preview({ json, lang }),
     onSuccess: ({ items }) =>
       setChoices(Object.fromEntries(items.map((item) => [item.id, { choice: "skip" as const, newId: `${item.id}-imported` }]))),
   });
@@ -222,14 +232,14 @@ export function ImportView({ onClose }: { onClose(): void }) {
         const entry = choices[item.id] ?? { choice: "skip", newId: "" };
         decisions[item.id] = entry.choice === "rename" ? { action: "rename", newId: entry.newId } : { action: entry.choice };
       }
-      return apply({ json, decisions });
+      return apply({ json, decisions, lang });
     },
     onSuccess: async ({ imported, needsKey }) => {
       await queryClient.invalidateQueries({ queryKey: LIST_QUERY_KEY });
       toast.show(
         needsKey.length > 0
-          ? `已导入 ${imported.length} 个，其中 ${needsKey.length} 个需要填写密钥后才会生效`
-          : `已导入 ${imported.length} 个 Provider`,
+          ? t("import.doneNeedsKey", { count: imported.length, pending: needsKey.length })
+          : t("import.done", { count: imported.length }),
         { variant: needsKey.length > 0 ? "warning" : "success" },
       );
       onClose();
@@ -243,15 +253,17 @@ export function ImportView({ onClose }: { onClose(): void }) {
 
   return (
     <View style={{ gap: 16 }}>
-      <PageHeader title="导入" subtitle="支持本插件导出的内容，也支持 Paseo config.json 中的 agents.providers 片段" onBack={onClose} />
+      <PageHeader title={t("import.title")} subtitle={t("import.subtitle")} onBack={onClose} />
       <Panel
         icon="ClipboardPaste"
-        title="粘贴 JSON"
-        description="整个 config.json 也可以，只会识别其中的自定义 Provider"
-        trailing={<Button size="sm" icon="ScanSearch" label="预览" disabled={!json.trim()} busy={previewing.isPending} onPress={() => previewing.mutate()} />}
+        title={t("import.paste")}
+        description={t("import.pasteHint")}
+        trailing={
+          <Button size="sm" icon="ScanSearch" label={t("import.preview")} disabled={!json.trim()} busy={previewing.isPending} onPress={() => previewing.mutate()} />
+        }
       >
         <Input
-          accessibilityLabel="导入内容"
+          accessibilityLabel={t("import.paste")}
           value={json}
           onChangeText={(text) => {
             setJson(text);
@@ -266,7 +278,8 @@ export function ImportView({ onClose }: { onClose(): void }) {
       {previewing.data ? (
         <View style={{ gap: 10 }}>
           <Body muted size={12}>
-            将导入 {items.length} 个 Provider{previewing.data.skipped.length > 0 ? `，无法识别已忽略：${previewing.data.skipped.join("、")}` : ""}
+            {t("import.count", { count: items.length })}
+            {previewing.data.skipped.length > 0 ? t("import.skipped", { ids: previewing.data.skipped.join(", ") }) : ""}
           </Body>
           {items.map((item) => (
             <DecisionCard
@@ -282,7 +295,7 @@ export function ImportView({ onClose }: { onClose(): void }) {
             <Button
               variant="primary"
               icon="Check"
-              label="导入"
+              label={t("import.apply")}
               disabled={items.length === 0 || renameInvalid}
               busy={applying.isPending}
               onPress={() => applying.mutate()}

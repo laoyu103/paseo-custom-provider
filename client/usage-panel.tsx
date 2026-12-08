@@ -16,7 +16,9 @@ import {
   type UsageTemplateId,
 } from "../shared/usage";
 import { Field, Input } from "./form-parts";
+import { pick } from "../shared/i18n";
 import { Body, Button, errorMessage, Panel, RADIUS, Row, Segmented, tint, Toggle, useColors, useLook } from "./primitives";
+import { useI18n } from "./strings";
 
 /** The usage part of the editor's draft. Numbers stay text while the user types. */
 export interface UsageDraft {
@@ -66,6 +68,7 @@ export function usageConfigFrom(draft: UsageDraft): UsageConfig {
 
 function TestOutcome({ result, raw, url }: { result: UsageResult; raw: string | null; url: string | null }) {
   const colors = useColors();
+  const { t, lang } = useI18n();
   const [showRaw, setShowRaw] = useState(false);
   const color = result.ok ? colors.statusSuccess : colors.statusDanger;
   return (
@@ -84,8 +87,8 @@ function TestOutcome({ result, raw, url }: { result: UsageResult; raw: string | 
         <View style={{ flex: 1, gap: 2 }}>
           <Body size={13}>
             {result.ok
-              ? `测试成功！${result.planName ? `[${result.planName}] ` : ""}${summarizeUsage(result)}`
-              : `测试失败：${result.message || "查询失败"}`}
+              ? t("usage.testOk", { plan: result.planName ? `[${result.planName}] ` : "", summary: summarizeUsage(result, lang) })
+              : t("usage.testFailed", { message: result.message || t("usage.failed") })}
           </Body>
           {url ? (
             <Body muted mono size={11} numberOfLines={1}>
@@ -97,7 +100,7 @@ function TestOutcome({ result, raw, url }: { result: UsageResult; raw: string | 
       {raw ? (
         <View style={{ gap: 6 }}>
           <Pressable accessibilityRole="button" onPress={() => setShowRaw((value) => !value)}>
-            <Text style={{ fontSize: 12, color: colors.foregroundMuted }}>{showRaw ? "收起原始响应 ▲" : "查看原始响应 ▼"}</Text>
+            <Text style={{ fontSize: 12, color: colors.foregroundMuted }}>{showRaw ? t("usage.hideRaw") : t("usage.showRaw")}</Text>
           </Pressable>
           {showRaw ? (
             <Body mono size={11} selectable>
@@ -123,6 +126,7 @@ export function UsagePanel({
   provider: { existingId: string | null; protocol: Protocol; baseUrl: string; apiKey: string };
 }) {
   const { layout } = useLook();
+  const { t, lang } = useI18n();
   const test = useRpc(usageTestRpc);
   const template = findUsageTemplate(draft.templateId);
   const testing = useMutation({
@@ -134,6 +138,7 @@ export function UsagePanel({
         ...(provider.apiKey.trim() ? { providerApiKey: provider.apiKey.trim() } : {}),
         usage: usageConfigFrom(draft),
         usageSecrets: { apiKey: draft.apiKey, accessToken: draft.accessToken },
+        lang,
       }),
   });
   const pickTemplate = (templateId: UsageTemplateId) => {
@@ -142,19 +147,20 @@ export function UsagePanel({
   };
   const twoColumns = { flexDirection: layout.compact ? ("column" as const) : ("row" as const), gap: 16 };
   const customized = draft.code.trim() !== template.code.trim();
+  const required = template.fields.baseUrl === "required";
 
   return (
     <Panel
       icon="Wallet"
-      title="用量查询"
-      description="查询服务商的账户余额，显示在 Provider 卡片和侧边栏面板中"
-      trailing={<Toggle label="启用用量查询" value={draft.enabled} onValueChange={(enabled) => onChange({ enabled })} />}
+      title={t("usage.title")}
+      description={t("usage.description")}
+      trailing={<Toggle label={t("usage.enable")} value={draft.enabled} onValueChange={(enabled) => onChange({ enabled })} />}
       collapsed={!draft.enabled}
     >
-      <Field label="预设模板" hint={template.description}>
+      <Field label={t("usage.template")} hint={pick(template.description, lang)}>
         <Segmented
           value={draft.templateId}
-          options={USAGE_TEMPLATES.map((item) => ({ value: item.id, label: item.name }))}
+          options={USAGE_TEMPLATES.map((item) => ({ value: item.id, label: pick(item.name, lang) }))}
           onChange={pickTemplate}
         />
       </Field>
@@ -162,14 +168,14 @@ export function UsagePanel({
       <View style={twoColumns}>
         <View style={{ flex: 1 }}>
           <Field
-            label={template.fields.baseUrl === "required" ? "请求地址" : "请求地址（可选）"}
-            hint={template.fields.baseUrl === "required" ? "站点根地址，例如 https://api.newapi.com" : "留空则使用 Provider 的 Base URL"}
+            label={required ? t("usage.baseUrl") : t("usage.baseUrlOptional")}
+            hint={required ? t("usage.baseUrlRequiredHint") : t("usage.baseUrlOptionalHint")}
           >
             <Input
-              accessibilityLabel="用量查询请求地址"
+              accessibilityLabel={t("usage.baseUrl")}
               value={draft.baseUrl}
               onChangeText={(baseUrl) => onChange({ baseUrl })}
-              placeholder={template.fields.baseUrl === "required" ? "https://" : provider.baseUrl || "https://"}
+              placeholder={required ? "https://" : provider.baseUrl || "https://"}
               mono
             />
           </Field>
@@ -177,30 +183,30 @@ export function UsagePanel({
         <View style={{ flex: 1 }}>
           {template.fields.accessToken ? (
             <Field
-              label="访问令牌"
-              hint="在站点的 个人设置 → 安全设置 中生成"
-              trailing={hints.accessToken ? <Body muted size={12}>已保存 ••••{hints.accessToken}</Body> : undefined}
+              label={t("usage.accessToken")}
+              hint={t("usage.accessTokenHint")}
+              trailing={hints.accessToken ? <Body muted size={12}>{t("editor.keySaved", { hint: hints.accessToken })}</Body> : undefined}
             >
               <Input
-                accessibilityLabel="访问令牌"
+                accessibilityLabel={t("usage.accessToken")}
                 value={draft.accessToken}
                 onChangeText={(accessToken) => onChange({ accessToken })}
-                placeholder={hints.accessToken ? `••••••••${hints.accessToken}，留空保留` : "访问令牌"}
+                placeholder={hints.accessToken ? t("usage.accessTokenKeep", { hint: hints.accessToken }) : t("usage.accessToken")}
                 secure
                 mono
               />
             </Field>
           ) : (
             <Field
-              label="API Key（可选）"
-              hint="留空则使用 Provider 的 API Key"
-              trailing={hints.apiKey ? <Body muted size={12}>已保存 ••••{hints.apiKey}</Body> : undefined}
+              label={t("usage.apiKeyOptional")}
+              hint={t("usage.apiKeyHint")}
+              trailing={hints.apiKey ? <Body muted size={12}>{t("editor.keySaved", { hint: hints.apiKey })}</Body> : undefined}
             >
               <Input
-                accessibilityLabel="用量查询 API Key"
+                accessibilityLabel={t("usage.apiKeyOptional")}
                 value={draft.apiKey}
                 onChangeText={(apiKey) => onChange({ apiKey })}
-                placeholder={hints.apiKey ? `••••••••${hints.apiKey}，留空保留` : "使用 Provider 的 API Key"}
+                placeholder={hints.apiKey ? t("usage.apiKeyKeep", { hint: hints.apiKey }) : t("usage.apiKeyPlaceholder")}
                 secure
                 mono
               />
@@ -212,8 +218,14 @@ export function UsagePanel({
       {template.fields.userId ? (
         <View style={twoColumns}>
           <View style={{ flex: 1 }}>
-            <Field label="用户 ID" hint="站点个人设置中显示的数字 ID">
-              <Input accessibilityLabel="用户 ID" value={draft.userId} onChangeText={(userId) => onChange({ userId })} placeholder="例如：114514" mono />
+            <Field label={t("usage.userId")} hint={t("usage.userIdHint")}>
+              <Input
+                accessibilityLabel={t("usage.userId")}
+                value={draft.userId}
+                onChangeText={(userId) => onChange({ userId })}
+                placeholder={t("usage.userIdPlaceholder")}
+                mono
+              />
             </Field>
           </View>
           <View style={{ flex: 1 }} />
@@ -222,35 +234,35 @@ export function UsagePanel({
 
       <View style={twoColumns}>
         <View style={{ flex: 1 }}>
-          <Field label="超时时间（秒）">
-            <Input accessibilityLabel="超时时间" value={draft.timeoutText} onChangeText={(timeoutText) => onChange({ timeoutText })} numeric mono />
+          <Field label={t("usage.timeout")}>
+            <Input accessibilityLabel={t("usage.timeout")} value={draft.timeoutText} onChangeText={(timeoutText) => onChange({ timeoutText })} numeric mono />
           </Field>
         </View>
         <View style={{ flex: 1 }}>
-          <Field label="自动查询间隔（分钟）" hint="0 表示不自动查询，只在点击刷新时查询">
-            <Input accessibilityLabel="自动查询间隔" value={draft.intervalText} onChangeText={(intervalText) => onChange({ intervalText })} numeric mono />
+          <Field label={t("usage.interval")} hint={t("usage.intervalHint")}>
+            <Input accessibilityLabel={t("usage.interval")} value={draft.intervalText} onChangeText={(intervalText) => onChange({ intervalText })} numeric mono />
           </Field>
         </View>
       </View>
 
       <Field
-        label="提取器代码"
-        hint="返回 { request, extractor }；extractor 返回的对象需包含 remaining（剩余额度）等字段。可用变量：{{baseUrl}} {{apiKey}} {{accessToken}} {{userId}}"
+        label={t("usage.code")}
+        hint={t("usage.codeHint")}
         trailing={
           customized ? (
-            <Button size="sm" variant="ghost" icon="RotateCcw" label="恢复模板代码" onPress={() => onChange({ code: template.code })} />
+            <Button size="sm" variant="ghost" icon="RotateCcw" label={t("usage.restore")} onPress={() => onChange({ code: template.code })} />
           ) : undefined
         }
       >
-        <Input accessibilityLabel="提取器代码" value={draft.code} onChangeText={(code) => onChange({ code })} multiline minHeight={300} mono />
+        <Input accessibilityLabel={t("usage.code")} value={draft.code} onChangeText={(code) => onChange({ code })} multiline minHeight={300} mono />
       </Field>
 
       <View style={{ gap: 10 }}>
         <Row style={{ justifyContent: "flex-end" }}>
-          <Button size="sm" icon="Play" label="测试脚本" busy={testing.isPending} onPress={() => testing.mutate()} />
+          <Button size="sm" icon="Play" label={t("usage.test")} busy={testing.isPending} onPress={() => testing.mutate()} />
         </Row>
         {testing.error ? (
-          <Body size={12}>测试失败：{errorMessage(testing.error)}</Body>
+          <Body size={12}>{t("usage.testFailed", { message: errorMessage(testing.error) })}</Body>
         ) : testing.data ? (
           <TestOutcome result={testing.data.result} raw={testing.data.raw} url={testing.data.url} />
         ) : null}

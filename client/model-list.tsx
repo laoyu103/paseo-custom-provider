@@ -2,6 +2,7 @@ import { Icon } from "@getpaseo/plugin/client/ui";
 import { useMemo, useRef, useState } from "react";
 import { PanResponder, Platform, Pressable, Text, TextInput, View, type ViewStyle } from "react-native";
 import { Body, IconButton, RADIUS, tint, useColors, useLook } from "./primitives";
+import { useI18n } from "./strings";
 
 /** One model row in the editor. `contextText` stays text while the user types. */
 export interface ModelDraft {
@@ -72,6 +73,7 @@ function DragHandle({
   onMove(from: number, to: number): void;
 }) {
   const colors = useColors();
+  const { t } = useI18n();
   // Handlers read the latest index and count through refs; the responder itself is made once.
   const latest = useRef({ index, count, onDrag, onDrop });
   latest.current = { index, count, onDrag, onDrop };
@@ -99,10 +101,10 @@ function DragHandle({
       {...responder.panHandlers}
       accessible
       accessibilityRole="adjustable"
-      accessibilityLabel={`拖动调整 ${label} 的顺序`}
+      accessibilityLabel={t("models.drag", { name: label })}
       accessibilityActions={[
-        { name: "increment", label: "下移" },
-        { name: "decrement", label: "上移" },
+        { name: "increment", label: t("models.moveDown") },
+        { name: "decrement", label: t("models.moveUp") },
       ]}
       onAccessibilityAction={(event) => {
         if (event.nativeEvent.actionName === "decrement" && index > 0) onMove(index, index - 1);
@@ -129,10 +131,11 @@ function ContextInput({
   onChange(text: string): void;
 }) {
   const colors = useColors();
+  const { t } = useI18n();
   const [focused, setFocused] = useState(false);
   return (
     <TextInput
-      accessibilityLabel={`${label} 的上下文大小`}
+      accessibilityLabel={t("models.contextOf", { name: label })}
       value={value}
       onChangeText={onChange}
       onFocus={() => setFocused(true)}
@@ -176,6 +179,7 @@ export function ModelList({
 }) {
   const colors = useColors();
   const { layout } = useLook();
+  const { t } = useI18n();
   const [drag, setDrag] = useState<DragState | null>(null);
   const move = (from: number, to: number) => onChange(moveItem(models, from, to));
 
@@ -184,12 +188,12 @@ export function ModelList({
       <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: 12, paddingLeft: 40, gap: 10 }}>
         <View style={{ flex: 1 }}>
           <Body muted size={11}>
-            模型
+            {t("models.column")}
           </Body>
         </View>
         <View style={{ width: 104, alignItems: "flex-end" }}>
           <Body muted size={11}>
-            上下文（token）
+            {t("models.context")}
           </Body>
         </View>
         <View style={{ width: 32 }} />
@@ -200,7 +204,7 @@ export function ModelList({
           const dragging = drag?.index === index;
           const parsed = parseContext(model.contextText);
           const known = builtin.get(model.id);
-          const placeholder = known ? `内置 ${formatContext(known)}` : "CLI 默认";
+          const placeholder = known ? t("models.builtin", { size: formatContext(known) }) : t("models.cliDefault");
           const translateY = dragging ? drag.dy : shiftFor(index, drag, models.length);
           return (
             <View
@@ -232,7 +236,7 @@ export function ModelList({
               />
               <Pressable
                 accessibilityRole="radio"
-                accessibilityLabel={`设 ${model.id} 为默认模型`}
+                accessibilityLabel={t("models.setDefault", { name: model.id })}
                 accessibilityState={{ checked: isDefault }}
                 onPress={() => onDefault(model.id)}
                 style={{ flexDirection: "row", alignItems: "center", gap: 10, flex: 1, minWidth: 0 }}
@@ -249,7 +253,7 @@ export function ModelList({
                 <Text numberOfLines={1} style={{ flexShrink: 1, color: colors.foreground, fontSize: 13, fontFamily: "monospace" }}>
                   {model.id}
                 </Text>
-                {isDefault ? <Text style={{ color: colors.foregroundMuted, fontSize: 11 }}>默认</Text> : null}
+                {isDefault ? <Text style={{ color: colors.foregroundMuted, fontSize: 11 }}>{t("common.default")}</Text> : null}
               </Pressable>
               <ContextInput
                 value={model.contextText}
@@ -260,7 +264,7 @@ export function ModelList({
                   onChange(models.map((item) => (item.id === model.id ? { ...item, contextText } : item)))
                 }
               />
-              <IconButton icon="X" label={`移除 ${model.id}`} onPress={() => onRemove(model.id)} />
+              <IconButton icon="X" label={t("models.remove", { name: model.id })} onPress={() => onRemove(model.id)} />
             </View>
           );
         })}

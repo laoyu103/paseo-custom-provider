@@ -19,18 +19,16 @@ import {
 export default function contribute(server: PluginServerContext) {
   const service = new ProviderService();
   server.handle(listRpc, (_input, { paseo }) => service.list(paseo));
-  server.handle(saveRpc, (input, { paseo }) => service.save(paseo, input));
-  server.handle(deleteRpc, ({ id }, { paseo }) => service.delete(paseo, id));
-  server.handle(setEnabledRpc, ({ id, enabled }, { paseo }) => service.setEnabled(paseo, id, enabled));
-  server.handle(adoptRpc, ({ id }, { paseo }) => service.adopt(paseo, id));
-  server.handle(testRpc, (input, { paseo }) => service.test(paseo, input));
+  server.handle(saveRpc, ({ lang, ...input }, { paseo }) => service.save(paseo, lang, input));
+  server.handle(deleteRpc, ({ id, lang }, { paseo }) => service.delete(paseo, lang, id));
+  server.handle(setEnabledRpc, ({ id, enabled, lang }, { paseo }) => service.setEnabled(paseo, lang, id, enabled));
+  server.handle(adoptRpc, ({ id, lang }, { paseo }) => service.adopt(paseo, lang, id));
+  server.handle(testRpc, ({ lang, ...input }, { paseo }) => service.test(paseo, lang, input));
   server.handle(exportRpc, ({ ids, includeKeys }, { paseo }) => service.export(paseo, ids, includeKeys));
-  server.handle(importPreviewRpc, ({ json }, { paseo }) => service.importPreview(paseo, json));
-  server.handle(importApplyRpc, ({ json, decisions }, { paseo }) =>
-    service.importApply(paseo, json, decisions),
-  );
-  server.handle(usageQueryRpc, async ({ id, force }, { paseo }) => ({ result: await service.queryUsage(paseo, id, force) }));
-  server.handle(usageTestRpc, (input, { paseo }) => service.testUsage(paseo, input));
+  server.handle(importPreviewRpc, ({ json, lang }, { paseo }) => service.importPreview(paseo, lang, json));
+  server.handle(importApplyRpc, ({ json, decisions, lang }, { paseo }) => service.importApply(paseo, lang, json, decisions));
+  server.handle(usageQueryRpc, async ({ id, force, lang }, { paseo }) => ({ result: await service.queryUsage(paseo, lang, id, force) }));
+  server.handle(usageTestRpc, ({ lang, ...input }, { paseo }) => service.testUsage(paseo, lang, input));
   server.handle(builtinModelsRpc, async ({ protocol, executable }) => ({ models: await builtinModels(protocol, executable) }));
   return () => {};
 }

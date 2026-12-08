@@ -1,6 +1,7 @@
 import type { PluginClientContext, PluginScreenProps, PluginSurfaceProps } from "@getpaseo/plugin/client";
 import { Manager } from "./client/manager";
 import { MANAGER_SCREEN, SIDEBAR_ICON, SidebarItem } from "./client/quick-panel";
+import { commandTitles } from "./client/strings";
 
 function SettingsEntry(props: PluginSurfaceProps) {
   return <Manager theme={props.theme} layout={props.layout} host={props.host} embedded />;
@@ -24,7 +25,7 @@ export default function contribute(client: PluginClientContext) {
     client.addSidebarFooterItem({ id: "quick-panel", title: "Custom Provider", Component: SidebarItem }),
     client.addCommandCenterItem({
       id: "add-provider",
-      title: "添加 Custom Provider",
+      title: commandTitles ? commandTitles.message("add") : "Add custom provider",
       icon: SIDEBAR_ICON,
       keywords: ["provider", "custom", "model", "自定义", "模型", "服务商"],
       context: "global",
@@ -34,7 +35,7 @@ export default function contribute(client: PluginClientContext) {
     }),
     client.addCommandCenterItem({
       id: "manage-providers",
-      title: "管理 Custom Provider",
+      title: commandTitles ? commandTitles.message("manage") : "Manage custom providers",
       icon: SIDEBAR_ICON,
       keywords: ["provider", "custom", "自定义", "服务商"],
       context: "global",

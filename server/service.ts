@@ -1,4 +1,5 @@
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
+import type { Lang } from "../shared/i18n";
 import { BUILTIN_PROVIDER_IDS } from "../shared/templates";
 import {
   PROVIDER_ID_PATTERN,
@@ -12,16 +13,13 @@ import {
   type TestResult,
   type UnmanagedProvider,
 } from "../shared/types";
-import {
-  findUsageTemplate,
-  type UsageConfig,
-  type UsageResult,
-  type UsageSecretsInput,
-} from "../shared/usage";
+import { findUsageTemplate, type UsageConfig, type UsageResult, type UsageSecretsInput } from "../shared/usage";
 import { runConnectionTest } from "./connection-test";
 import { buildEntry, normalizeBaseUrl, parseEntry, readKey, validateProvider, type ProviderEntry } from "./entry";
+import { message, UserError } from "./messages";
+import { originOf } from "./safe-fetch";
 import { SecretStore, StateStore, type UsageSecrets } from "./state";
-import { runUsageScript, type UsageRun } from "./usage-runner";
+import { runUsageScript, usageFailure, type UsageRun } from "./usage-runner";
 
 type Paseo = PluginHandlerContext["paseo"];
 
@@ -43,6 +41,12 @@ export interface UsageTestInput {
   usageSecrets: UsageSecretsInput;
 }
 
+/** A credential and the only origin it may be sent to (null when the user typed it for this run). */
+interface Credential {
+  value: string;
+  origin: string | null;
+}
+
 /** Non-empty typed values replace stored ones; empty ones keep them. */
 function mergeSecrets(stored: UsageSecrets | undefined, typed: UsageSecretsInput | undefined): UsageSecrets {
   const next: UsageSecrets = { ...stored };
@@ -55,9 +59,18 @@ function keyHint(key: string | null): string | null {
   return key ? key.slice(-4) : null;
 }
 
+/** Where a provider's balance query goes, and so where its stored usage credentials belong. */
+function usageOrigin(provider: { baseUrl: string; usage?: UsageConfig }): string | null {
+  return originOf(normalizeBaseUrl(provider.usage?.baseUrl || provider.baseUrl));
+}
+
 /**
  * All reads and writes of Paseo's provider config go through the daemon's config API, which
  * validates, persists, and applies changes without a reload. Operations run one at a time.
+ *
+ * Stored credentials are bound to the origin they were saved for: a provider key to its Base URL,
+ * usage credentials to the balance-query address. Pointing a provider at another origin requires
+ * typing the credential again, so a saved key is never sent to a new service.
  */
 export class ProviderService {
   private readonly state = new StateStore();
@@ -172,33 +185,51 @@ export class ProviderService {
     });
   }
 
-  save(paseo: Paseo, input: SaveInput) {
+  save(paseo: Paseo, lang: Lang, input: SaveInput) {
     return this.serialize(async () => {
       const { originalId, apiKey, usageSecrets, ...fields } = input;
       const provider = StoredProviderSchema.parse({ ...fields, baseUrl: normalizeBaseUrl(fields.baseUrl) });
-      const problem = validateProvider(provider);
+      const problem = validateProvider(lang, provider);
       if (problem) throw new Error(problem);
-      const [state, entries] = await Promise.all([this.state.read(), this.readEntries(paseo)]);
+      const [state, entries, secrets] = await Promise.all([this.state.read(), this.readEntries(paseo), this.secrets.read()]);
       const reserved = await this.reservedIds(paseo, entries, new Set(Object.keys(state.providers)));
       if (provider.id !== originalId && (reserved.has(provider.id) || provider.id in state.providers)) {
-        throw new Error(`ID「${provider.id}」已存在，请换一个`);
+        throw new UserError(lang, "provider.idTaken", { id: provider.id });
       }
-      if (originalId && !(originalId in state.providers)) throw new Error("要编辑的 Provider 不存在，请刷新后重试");
+      if (originalId && !(originalId in state.providers)) throw new UserError(lang, "provider.notFound");
       const previous = originalId ? state.providers[originalId] : undefined;
-      const key =
-        apiKey?.trim() ||
-        (previous && originalId ? readKey(entries[originalId], previous.protocol, originalId) : null);
-      const secrets = await this.secrets.read();
-      const stored = secrets.usage[originalId ?? provider.id];
-      const merged = mergeSecrets(originalId ? stored : undefined, usageSecrets);
+
+      // The saved key stays with the origin it was saved for.
+      const typedKey = apiKey?.trim() || null;
+      const savedKey = previous && originalId ? readKey(entries[originalId], previous.protocol, originalId) : null;
+      const newOrigin = originOf(provider.baseUrl);
+      if (!typedKey && savedKey && previous && originOf(previous.baseUrl) !== newOrigin) {
+        throw new UserError(lang, "provider.keyForNewOrigin", { origin: newOrigin ?? provider.baseUrl });
+      }
+      const key = typedKey || savedKey;
+
+      // So do the balance-query credentials, for the balance-query address.
+      const stored = previous && originalId ? secrets.usage[originalId] : undefined;
+      let keptSecrets = stored;
+      if (stored && previous && usageOrigin(previous) !== usageOrigin(provider)) {
+        const stale = (["apiKey", "accessToken"] as const).filter((field) => stored[field] && !usageSecrets?.[field]?.trim());
+        if (stale.length > 0 && provider.usage?.enabled) {
+          throw new UserError(lang, "provider.usageSecretForNewOrigin", {
+            origin: usageOrigin(provider) ?? "",
+            credential: message(lang, stale[0] === "accessToken" ? "usage.field.accessToken" : "usage.field.apiKey"),
+          });
+        }
+        keptSecrets = undefined;
+      }
+      const merged = mergeSecrets(keptSecrets, usageSecrets);
       return { provider: await this.commit(paseo, provider, key, originalId ? [originalId] : [], entries, merged) };
     });
   }
 
-  delete(paseo: Paseo, id: string) {
+  delete(paseo: Paseo, lang: Lang, id: string) {
     return this.serialize(async () => {
       const [state, entries] = await Promise.all([this.state.read(), this.readEntries(paseo)]);
-      if (!(id in state.providers)) throw new Error("只能删除本插件管理的 Provider");
+      if (!(id in state.providers)) throw new UserError(lang, "provider.deleteManagedOnly");
       if (id in entries) await this.removeEntries(paseo, [id]);
       await this.state.update((providers) => {
         delete providers[id];
@@ -211,31 +242,26 @@ export class ProviderService {
     });
   }
 
-  setEnabled(paseo: Paseo, id: string, enabled: boolean) {
+  setEnabled(paseo: Paseo, lang: Lang, id: string, enabled: boolean) {
     return this.serialize(async () => {
       const [state, entries] = await Promise.all([this.state.read(), this.readEntries(paseo)]);
       const managed = state.providers[id];
-      if (managed) {
-        await this.state.update((providers) => {
-          providers[id] = { ...managed, enabled };
-        });
-      } else {
-        throw new Error("只能启停本插件管理的 Provider");
-      }
-      if (id in entries) {
-        await this.writeEntry(paseo, id, { enabled });
-      }
+      if (!managed) throw new UserError(lang, "provider.toggleManagedOnly");
+      await this.state.update((providers) => {
+        providers[id] = { ...managed, enabled };
+      });
+      if (id in entries) await this.writeEntry(paseo, id, { enabled });
       return { ok: true as const };
     });
   }
 
-  adopt(paseo: Paseo, id: string) {
+  adopt(paseo: Paseo, lang: Lang, id: string) {
     return this.serialize(async () => {
       const [state, entries] = await Promise.all([this.state.read(), this.readEntries(paseo)]);
-      if (id in state.providers) throw new Error("该 Provider 已由本插件管理");
+      if (id in state.providers) throw new UserError(lang, "provider.alreadyManaged");
       const entry = entries[id];
       const parsed = entry ? parseEntry(id, entry) : null;
-      if (!parsed) throw new Error("无法识别该条目，只能纳入 extends 为 claude、codex 或 acp 的自定义 Provider");
+      if (!parsed) throw new UserError(lang, "provider.cannotAdopt");
       // The config entry stays as written until the user saves it from the editor.
       await this.state.update((providers) => {
         providers[id] = parsed.provider;
@@ -244,15 +270,19 @@ export class ProviderService {
     });
   }
 
-  test(paseo: Paseo, input: TestInput): Promise<TestResult> {
+  test(paseo: Paseo, lang: Lang, input: TestInput): Promise<TestResult> {
     return this.serialize(async () => {
-      let key = input.apiKey?.trim() || null;
-      if (!key && input.existingId) {
-        const [state, entries] = await Promise.all([this.state.read(), this.readEntries(paseo)]);
-        const stored = state.providers[input.existingId];
-        if (stored) key = readKey(entries[input.existingId], stored.protocol, input.existingId);
+      const typed = input.apiKey?.trim() || null;
+      if (typed || !input.existingId) return runConnectionTest(lang, input, typed);
+      const [state, entries] = await Promise.all([this.state.read(), this.readEntries(paseo)]);
+      const stored = state.providers[input.existingId];
+      if (!stored) return runConnectionTest(lang, input, null);
+      const savedOrigin = originOf(stored.baseUrl);
+      if (savedOrigin !== originOf(normalizeBaseUrl(input.baseUrl))) {
+        // The saved key belongs to the saved service; a new service needs its own key.
+        return runConnectionTest(lang, input, null, message(lang, "test.keyForNewOrigin", { origin: savedOrigin ?? stored.baseUrl }));
       }
-      return runConnectionTest(input, key);
+      return runConnectionTest(lang, input, readKey(entries[input.existingId], stored.protocol, input.existingId));
     });
   }
 
@@ -273,32 +303,34 @@ export class ProviderService {
     });
   }
 
-  private parseImport(json: string): { candidates: Candidate[]; skipped: string[] } {
+  private parseImport(lang: Lang, json: string): { candidates: Candidate[]; skipped: string[] } {
     let data: unknown;
     try {
       data = JSON.parse(json);
     } catch {
-      throw new Error("不是有效的 JSON");
+      throw new UserError(lang, "import.badJson");
     }
-    if (!data || typeof data !== "object") throw new Error("JSON 顶层必须是对象");
+    if (!data || typeof data !== "object") throw new UserError(lang, "import.notObject");
     const record = data as Record<string, unknown>;
     const candidates: Candidate[] = [];
     const skipped: string[] = [];
 
     if (record.format === EXPORT_FORMAT) {
-      if (!Array.isArray(record.providers)) throw new Error("导出文件缺少 providers 列表");
+      if (!Array.isArray(record.providers)) throw new UserError(lang, "import.noProviders");
       for (const item of record.providers) {
         const parsed = StoredProviderSchema.safeParse(item);
         const id = (item as { id?: unknown })?.id;
         if (!parsed.success) {
-          skipped.push(typeof id === "string" ? id : "（未知）");
+          skipped.push(typeof id === "string" ? id : message(lang, "import.unknownId"));
           continue;
         }
         const { apiKey, usageSecrets } = item as { apiKey?: unknown; usageSecrets?: unknown };
         candidates.push({
           provider: parsed.data,
           key: typeof apiKey === "string" && apiKey ? apiKey : null,
-          ...(usageSecrets && typeof usageSecrets === "object" ? { usageSecrets: mergeSecrets(undefined, usageSecrets as UsageSecretsInput) } : {}),
+          ...(usageSecrets && typeof usageSecrets === "object"
+            ? { usageSecrets: mergeSecrets(undefined, usageSecrets as UsageSecretsInput) }
+            : {}),
         });
       }
       return { candidates, skipped };
@@ -316,13 +348,13 @@ export class ProviderService {
       if (parsed) candidates.push(parsed);
       else skipped.push(id);
     }
-    if (candidates.length === 0 && skipped.length === 0) throw new Error("没有找到可导入的 Provider");
+    if (candidates.length === 0 && skipped.length === 0) throw new UserError(lang, "import.nothing");
     return { candidates, skipped };
   }
 
-  importPreview(paseo: Paseo, json: string) {
+  importPreview(paseo: Paseo, lang: Lang, json: string) {
     return this.serialize(async () => {
-      const { candidates, skipped } = this.parseImport(json);
+      const { candidates, skipped } = this.parseImport(lang, json);
       const [state, entries] = await Promise.all([this.state.read(), this.readEntries(paseo)]);
       const reserved = await this.reservedIds(paseo, entries, new Set(Object.keys(state.providers)));
       const items: ImportPreviewItem[] = candidates.map(({ provider, key }) => ({
@@ -337,9 +369,9 @@ export class ProviderService {
     });
   }
 
-  importApply(paseo: Paseo, json: string, decisions: Record<string, ImportDecision>) {
+  importApply(paseo: Paseo, lang: Lang, json: string, decisions: Record<string, ImportDecision>) {
     return this.serialize(async () => {
-      const { candidates } = this.parseImport(json);
+      const { candidates } = this.parseImport(lang, json);
       const imported: string[] = [];
       const needsKey: string[] = [];
       for (const candidate of candidates) {
@@ -352,17 +384,15 @@ export class ProviderService {
         const replaceIds: string[] = [];
         if (decision?.action === "skip") continue;
         if (decision?.action === "rename") {
-          if (taken(decision.newId)) throw new Error(`新 ID「${decision.newId}」也已存在`);
+          if (taken(decision.newId)) throw new UserError(lang, "import.renameTaken", { id: decision.newId });
           id = decision.newId;
         } else if (decision?.action === "overwrite") {
-          if (reserved.has(originalId) && !(originalId in entries)) {
-            throw new Error(`「${originalId}」是 Paseo 或其它插件提供的 Provider，不能覆盖，请改名导入`);
-          }
+          if (reserved.has(originalId) && !(originalId in entries)) throw new UserError(lang, "import.cannotOverwrite", { id: originalId });
           replaceIds.push(originalId);
         }
         const provider = StoredProviderSchema.parse({ ...candidate.provider, id });
-        const problem = validateProvider(provider);
-        if (problem) throw new Error(`「${id}」：${problem}`);
+        const problem = validateProvider(lang, provider);
+        if (problem) throw new UserError(lang, "import.invalid", { id, problem });
         const view = await this.commit(paseo, provider, candidate.key, replaceIds, entries, candidate.usageSecrets);
         imported.push(id);
         if (view.status === "needs_key") needsKey.push(id);
@@ -371,65 +401,91 @@ export class ProviderService {
     });
   }
 
-  /** Runs a balance query with explicit settings and credentials. */
+  /** Runs a balance query with explicit settings and credentials bound to their origins. */
   private async runUsage(
-    provider: { protocol: StoredProvider["protocol"]; baseUrl: string },
+    lang: Lang,
+    provider: { baseUrl: string },
     usage: UsageConfig,
-    apiKey: string,
-    accessToken: string,
+    apiKey: Credential,
+    accessToken: Credential,
   ): Promise<UsageRun> {
     const template = findUsageTemplate(usage.templateId);
+    const code = usage.code || template.code;
     const baseUrl = normalizeBaseUrl(usage.baseUrl || provider.baseUrl);
-    const now = new Date().toISOString();
-    const missing = (what: string): UsageRun => ({ result: { ok: false, message: `请填写${what}`, checkedAt: now }, raw: null, url: null });
-    if (!baseUrl) return missing("请求地址");
-    if (template.fields.accessToken && !accessToken) return missing("访问令牌");
-    if (template.fields.userId && !usage.userId.trim()) return missing("用户 ID");
-    if (template.fields.apiKey && !apiKey) return missing("API Key");
-    return runUsageScript(usage.code || template.code, { baseUrl, apiKey, accessToken, userId: usage.userId.trim() }, usage.timeoutSec);
+    const missing = (field: "baseUrl" | "accessToken" | "userId" | "apiKey") =>
+      usageFailure(message(lang, "usage.missing", { what: message(lang, `usage.field.${field}`) }));
+    if (!baseUrl) return missing("baseUrl");
+    if (template.fields.accessToken && !accessToken.value) return missing("accessToken");
+    if (template.fields.userId && !usage.userId.trim()) return missing("userId");
+    if (template.fields.apiKey && !apiKey.value) return missing("apiKey");
+
+    // Stored credentials the script uses may only go to the origin they were saved for.
+    const bound = [
+      /\{\{\s*apiKey\s*\}\}/.test(code) && apiKey.value ? apiKey.origin : null,
+      /\{\{\s*accessToken\s*\}\}/.test(code) && accessToken.value ? accessToken.origin : null,
+    ].filter((origin): origin is string => origin !== null);
+    const credentialOrigin = bound[0] ?? null;
+    if (bound.some((origin) => origin !== credentialOrigin)) {
+      return usageFailure(message(lang, "usage.credentialOrigin", { allowed: bound.join(", "), requested: originOf(baseUrl) ?? baseUrl }));
+    }
+    return runUsageScript(
+      code,
+      { baseUrl, apiKey: apiKey.value, accessToken: accessToken.value, userId: usage.userId.trim() },
+      { lang, timeoutSec: usage.timeoutSec, credentialOrigin },
+    );
   }
 
   /**
    * The provider's balance. Without `force`, a result younger than the provider's interval is
    * reused; with an interval of 0 only `force` queries, so null means "never queried".
    */
-  async queryUsage(paseo: Paseo, id: string, force: boolean): Promise<UsageResult | null> {
+  async queryUsage(paseo: Paseo, lang: Lang, id: string, force: boolean): Promise<UsageResult | null> {
     const [state, entries, secrets] = await Promise.all([this.state.read(), this.readEntries(paseo), this.secrets.read()]);
     const provider = state.providers[id];
-    if (!provider) throw new Error("Provider 不存在");
+    if (!provider) throw new UserError(lang, "provider.notFound");
     const usage = provider.usage;
-    if (!usage?.enabled) throw new Error("该 Provider 未启用用量查询");
+    if (!usage?.enabled) throw new UserError(lang, "usage.notEnabled");
     const cached = this.usageCache.get(id);
     if (!force) {
       if (usage.intervalMin === 0) return cached ?? null;
       if (cached && Date.now() - Date.parse(cached.checkedAt) < usage.intervalMin * 60_000) return cached;
     }
     const stored = secrets.usage[id];
-    const run = await this.runUsage(
-      provider,
-      usage,
-      stored?.apiKey || readKey(entries[id], provider.protocol, id) || "",
-      stored?.accessToken || "",
-    );
+    const savedUsageOrigin = usageOrigin(provider);
+    const apiKey: Credential = stored?.apiKey
+      ? { value: stored.apiKey, origin: savedUsageOrigin }
+      : { value: readKey(entries[id], provider.protocol, id) || "", origin: originOf(provider.baseUrl) };
+    const accessToken: Credential = { value: stored?.accessToken || "", origin: savedUsageOrigin };
+    const run = await this.runUsage(lang, provider, usage, apiKey, accessToken);
     this.usageCache.set(id, run.result);
     return run.result;
   }
 
-  /** Tests unsaved usage settings, falling back to the stored credentials of `existingId`. */
-  async testUsage(paseo: Paseo, input: UsageTestInput): Promise<UsageRun> {
-    // Typed values beat stored ones; a usage-specific key beats the provider's own key.
-    let usageKey = input.usageSecrets.apiKey?.trim() || "";
-    let accessToken = input.usageSecrets.accessToken?.trim() || "";
-    let providerKey = input.providerApiKey?.trim() || "";
+  /**
+   * Tests unsaved usage settings. Typed credentials may go wherever the script sends them; stored
+   * ones of `existingId` only to the origin they were saved for.
+   */
+  async testUsage(paseo: Paseo, lang: Lang, input: UsageTestInput): Promise<UsageRun> {
+    let apiKey: Credential = { value: input.usageSecrets.apiKey?.trim() || "", origin: null };
+    let accessToken: Credential = { value: input.usageSecrets.accessToken?.trim() || "", origin: null };
+    // A provider key typed in the form belongs to the Base URL typed beside it.
+    let providerKey: Credential = {
+      value: input.providerApiKey?.trim() || "",
+      origin: originOf(normalizeBaseUrl(input.providerBaseUrl)),
+    };
     if (input.existingId) {
       const [state, entries, secrets] = await Promise.all([this.state.read(), this.readEntries(paseo), this.secrets.read()]);
       const stored = secrets.usage[input.existingId];
       const provider = state.providers[input.existingId];
-      usageKey ||= stored?.apiKey || "";
-      accessToken ||= stored?.accessToken || "";
-      if (!providerKey && provider) providerKey = readKey(entries[input.existingId], provider.protocol, input.existingId) || "";
+      if (provider) {
+        const savedUsageOrigin = usageOrigin(provider);
+        if (!apiKey.value && stored?.apiKey) apiKey = { value: stored.apiKey, origin: savedUsageOrigin };
+        if (!accessToken.value && stored?.accessToken) accessToken = { value: stored.accessToken, origin: savedUsageOrigin };
+        if (!providerKey.value) {
+          providerKey = { value: readKey(entries[input.existingId], provider.protocol, input.existingId) || "", origin: originOf(provider.baseUrl) };
+        }
+      }
     }
-    const apiKey = usageKey || providerKey;
-    return this.runUsage({ protocol: input.protocol, baseUrl: input.providerBaseUrl }, input.usage, apiKey, accessToken);
+    return this.runUsage(lang, { baseUrl: input.providerBaseUrl }, input.usage, apiKey.value ? apiKey : providerKey, accessToken);
   }
 }
