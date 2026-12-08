@@ -4,7 +4,9 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Pressable, View } from "react-native";
 import { builtinModelsRpc, saveRpc, testRpc } from "../shared/rpc";
+import { pick, type Lang } from "../shared/i18n";
 import { findTemplate, PROTOCOL_LABELS, TEMPLATES, type ProviderTemplate } from "../shared/templates";
+import { originOfUrl } from "../shared/url";
 import {
   AuxModelsSchema,
   DEFAULT_CONTEXT_WINDOW,
@@ -42,6 +44,7 @@ import {
 } from "./primitives";
 import { ModelList, parseContext, type ModelDraft } from "./model-list";
 import { LIST_QUERY_KEY } from "./queries";
+import { useI18n } from "./strings";
 import { USAGE_QUERY_KEY } from "./usage-display";
 import { UsagePanel, usageConfigFrom, usageDraftFrom, type UsageDraft } from "./usage-panel";
 
@@ -86,11 +89,11 @@ function templateThinking(template: ProviderTemplate): Thinking {
   return { levels: order.filter((id) => levels.includes(id)), default: preferred };
 }
 
-function fromTemplate(template: ProviderTemplate, taken: ReadonlySet<string>): Draft {
+function fromTemplate(template: ProviderTemplate, taken: ReadonlySet<string>, lang: Lang): Draft {
   const endpoint = template.endpoints[0]!;
   return {
     id: uniqueId(template.suggestedId, taken),
-    label: template.custom ? "" : template.name,
+    label: template.custom ? "" : pick(template.name, lang),
     templateId: template.id,
     endpointId: endpoint.id,
     baseUrl: endpoint.baseUrl,
@@ -133,11 +136,11 @@ function fromProvider(provider: StoredProvider): Draft {
   };
 }
 
-function initialDraft(target: EditorTarget, taken: ReadonlySet<string>): Draft {
-  if (target.kind === "new") return fromTemplate(findTemplate(target.templateId) ?? TEMPLATES[0]!, taken);
+function initialDraft(target: EditorTarget, taken: ReadonlySet<string>, lang: Lang, copyLabel: string): Draft {
+  if (target.kind === "new") return fromTemplate(findTemplate(target.templateId) ?? TEMPLATES[0]!, taken, lang);
   const draft = fromProvider(target.provider);
   if (target.kind === "edit") return draft;
-  return { ...draft, id: uniqueId(`${target.provider.id}-copy`, taken), label: `${target.provider.label} 副本` };
+  return { ...draft, id: uniqueId(`${target.provider.id}-copy`, taken), label: copyLabel };
 }
 
 const STEP_LOOK = {
@@ -176,6 +179,7 @@ function TestArea({
   onAddModel(id: string): void;
 }) {
   const colors = useColors();
+  const { t } = useI18n();
   const fetched = result?.models.filter((id) => !existing.has(id)) ?? [];
   const passed = result?.steps.every((step) => step.status !== "failed") ?? false;
   return (
@@ -193,7 +197,7 @@ function TestArea({
         <Row gap={10}>
           <Spinner />
           <Body muted size={12}>
-            正在检查本地 CLI、鉴权和真实请求……
+            {t("editor.testing")}
           </Body>
         </Row>
       ) : result ? (
@@ -205,7 +209,7 @@ function TestArea({
             <View style={{ gap: 8 }}>
               <Divider />
               <Body muted size={12}>
-                服务商返回了 {result.models.length} 个模型，点击加入列表：
+                {t("editor.fetchedModels", { count: result.models.length })}
               </Body>
               <Row wrap gap={6}>
                 {fetched.map((id) => (
@@ -217,7 +221,7 @@ function TestArea({
         </>
       ) : (
         <Body muted size={12}>
-          检查本地 CLI 是否安装、Key 是否有效，并用默认模型发一条真实请求。成功后会列出服务商提供的模型。
+          {t("editor.testIntro")}
         </Body>
       )}
     </View>
@@ -233,6 +237,7 @@ function ThinkingPanel({
   thinking: Thinking;
   onChange(thinking: Thinking): void;
 }) {
+  const { t } = useI18n();
   const all = THINKING_LEVELS[protocol];
   const selected = new Set(thinking.levels);
   const toggle = (id: string) => {
@@ -246,14 +251,12 @@ function ThinkingPanel({
   return (
     <Panel
       icon="Brain"
-      title="思考强度"
+      title={t("editor.thinking")}
       description={
-        protocol === "openai"
-          ? "新建 agent 时可选的 reasoning_effort 档位，只勾选服务商支持的档位"
-          : "新建 agent 时可选的 Claude Code effort 档位"
+        protocol === "openai" ? t("editor.thinkingOpenai") : t("editor.thinkingAnthropic")
       }
     >
-      <Field label="可选档位">
+      <Field label={t("editor.thinkingLevels")}>
         <Row wrap gap={6}>
           {all.map((level) => (
             <Chip
@@ -267,7 +270,7 @@ function ThinkingPanel({
         </Row>
       </Field>
       {thinking.levels.length > 0 ? (
-        <Field label="默认档位">
+        <Field label={t("editor.thinkingDefault")}>
           <Segmented
             value={thinking.default}
             options={all.filter((level) => selected.has(level.id)).map((level) => ({ value: level.id, label: level.label }))}
@@ -276,7 +279,7 @@ function ThinkingPanel({
         </Field>
       ) : (
         <Body muted size={12}>
-          未勾选任何档位：agent 中不显示思考强度，使用 CLI 的默认值。
+          {t("editor.thinkingNone")}
         </Body>
       )}
     </Panel>
@@ -294,6 +297,7 @@ export function ProviderEditor({
 }) {
   const { layout } = useLook();
   const colors = useColors();
+  const { t, lang } = useI18n();
   const toast = useToast();
   const queryClient = useQueryClient();
   const save = useRpc(saveRpc);
@@ -305,7 +309,9 @@ export function ProviderEditor({
     if (editing) ids.delete(editing.id);
     return ids;
   }, [takenIds, editing]);
-  const [draft, setDraft] = useState<Draft>(() => initialDraft(target, otherIds));
+  const [draft, setDraft] = useState<Draft>(() =>
+    initialDraft(target, otherIds, lang, target.kind === "new" ? "" : t("editor.copySuffix", { name: target.provider.label })),
+  );
   const [newModel, setNewModel] = useState("");
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [testResult, setTestResult] = useState<TestResult | null>(null);
@@ -316,11 +322,16 @@ export function ProviderEditor({
 
   const env = parseEnv(draft.envText);
   const idError = !PROVIDER_ID_PATTERN.test(draft.id)
-    ? "只能用小写字母、数字和连字符，且以字母开头"
+    ? t("editor.idInvalid")
     : otherIds.has(draft.id)
-      ? "该 ID 已被占用"
+      ? t("editor.idTaken")
       : null;
   const keyStored = editing?.keyHint ?? null;
+  // A saved key belongs to the service it was saved for; another origin needs its own key.
+  const originChanged =
+    !!editing && !!keyStored && protocol !== "acp" && originOfUrl(draft.baseUrl) !== originOfUrl(editing.baseUrl);
+  const keyError = originChanged && !draft.apiKey.trim() ? t("editor.keyNewOrigin") : null;
+  const envError = env.badLine !== null ? t("editor.envLine", { line: env.badLine }) : null;
   const modelIds = new Set(draft.models.map((model) => model.id));
   const catalog = useQuery({
     queryKey: ["custom-providers", "builtin-models", protocol, draft.executable.trim()],
@@ -346,7 +357,7 @@ export function ProviderEditor({
     }));
   }, [catalog.data, builtin]);
   const contextError = draft.models.some((model) => Number.isNaN(parseContext(model.contextText)))
-    ? "上下文大小格式不对：填 token 数，例如 128000、128k、1m"
+    ? t("editor.contextInvalid")
     : null;
 
   const changeEndpoint = (endpointId: string) => {
@@ -390,6 +401,7 @@ export function ProviderEditor({
         existingId: editing?.id ?? null,
         model: draft.defaultModel,
         executable: draft.executable.trim(),
+        lang,
       }),
     onSuccess: setTestResult,
     onError: (error) => toast.error(errorMessage(error)),
@@ -397,7 +409,7 @@ export function ProviderEditor({
 
   const saving = useMutation({
     mutationFn: () => {
-      if (env.error) throw new Error(`额外环境变量：${env.error}`);
+      if (envError) throw new Error(t("editor.envError", { error: envError }));
       return save({
         originalId: editing?.id ?? null,
         id: draft.id.trim(),
@@ -428,13 +440,14 @@ export function ProviderEditor({
         enabled: draft.enabled,
         ...(protocol !== "acp" ? { usage: usageConfigFrom(draft.usage) } : {}),
         usageSecrets: { apiKey: draft.usage.apiKey, accessToken: draft.usage.accessToken },
+        lang,
       });
     },
     onSuccess: async ({ provider }) => {
       await queryClient.invalidateQueries({ queryKey: LIST_QUERY_KEY });
       await queryClient.invalidateQueries({ queryKey: USAGE_QUERY_KEY });
       toast.show(
-        provider.status === "needs_key" ? `已保存 ${provider.label}，填写密钥后才会生效` : `已保存并应用 ${provider.label}`,
+        provider.status === "needs_key" ? t("editor.savedNeedsKey", { name: provider.label }) : t("editor.saved", { name: provider.label }),
         { variant: provider.status === "needs_key" ? "warning" : "success" },
       );
       onClose();
@@ -442,7 +455,7 @@ export function ProviderEditor({
   });
 
   const modelOptions = [
-    { label: "跟随默认模型", value: "" },
+    { label: t("editor.auxFollow"), value: "" },
     ...draft.models.map((model) => ({ label: model.id, value: model.id })),
   ];
   const auxSelect = (key: keyof AuxModels, label: string, hint: string) => (
@@ -456,35 +469,41 @@ export function ProviderEditor({
     />
   );
 
+  const templateName = pick(template.name, lang);
+  const protocolLabel = pick(PROTOCOL_LABELS[protocol], lang);
   const title =
-    target.kind === "edit" ? `编辑 ${target.provider.label}` : target.kind === "duplicate" ? "复制 Provider" : `添加 ${template.name}`;
+    target.kind === "edit"
+      ? t("editor.editTitle", { name: target.provider.label })
+      : target.kind === "duplicate"
+        ? t("editor.duplicateTitle")
+        : t("editor.addTitle", { name: templateName });
 
   return (
     <View style={{ gap: 16 }}>
       <Row gap={12}>
-        <IconButton icon="ArrowLeft" label="返回列表" onPress={onClose} />
+        <IconButton icon="ArrowLeft" label={t("common.back")} onPress={onClose} />
         <ProtocolAvatar protocol={protocol} size={40} />
         <View style={{ flex: 1, gap: 2 }}>
           <Heading>{title}</Heading>
           <Body muted size={12} numberOfLines={1}>
-            {template.custom ? PROTOCOL_LABELS[protocol] : `${template.name} · ${PROTOCOL_LABELS[protocol]}`}
+            {template.custom ? protocolLabel : `${templateName} · ${protocolLabel}`}
           </Body>
         </View>
       </Row>
 
-      <Panel icon="Link" title="连接" description={protocol === "acp" ? "ACP agent 的标识和启动命令" : "服务商地址和鉴权信息"}>
+      <Panel icon="Link" title={t("editor.connection")} description={protocol === "acp" ? t("editor.connectionAcp") : t("editor.connectionHint")}>
         {template.endpoints.length > 1 ? (
-          <Field label="端点">
+          <Field label={t("editor.endpoint")}>
             <Segmented
               value={draft.endpointId}
-              options={template.endpoints.map((item) => ({ value: item.id, label: item.label }))}
+              options={template.endpoints.map((item) => ({ value: item.id, label: pick(item.label, lang) }))}
               onChange={changeEndpoint}
             />
           </Field>
         ) : null}
         <View style={{ flexDirection: layout.compact ? "column" : "row", gap: 16 }}>
           <View style={{ flex: 1 }}>
-            <Field label="ID" hint="Paseo 中的 Provider ID" error={idError}>
+            <Field label={t("editor.id")} hint={t("editor.idHint")} error={idError}>
               <Input
                 accessibilityLabel="Provider ID"
                 value={draft.id}
@@ -495,20 +514,20 @@ export function ProviderEditor({
             </Field>
           </View>
           <View style={{ flex: 1 }}>
-            <Field label="显示名" hint="新建 agent 时在 Provider 列表中显示">
-              <Input accessibilityLabel="显示名" value={draft.label} onChangeText={(label) => update({ label })} placeholder={draft.id} />
+            <Field label={t("editor.label")} hint={t("editor.labelHint")}>
+              <Input accessibilityLabel={t("editor.label")} value={draft.label} onChangeText={(label) => update({ label })} placeholder={draft.id} />
             </Field>
           </View>
         </View>
         {protocol === "acp" ? (
-          <Field label="启动命令" hint="ACP agent 的完整启动命令，例如：gemini --acp">
-            <Input accessibilityLabel="启动命令" value={draft.acpText} onChangeText={(acpText) => update({ acpText })} mono />
+          <Field label={t("editor.command")} hint={t("editor.commandHint")}>
+            <Input accessibilityLabel={t("editor.command")} value={draft.acpText} onChangeText={(acpText) => update({ acpText })} mono />
           </Field>
         ) : (
           <>
             <Field
               label="Base URL"
-              hint={protocol === "openai" ? "通常以 /v1 结尾，服务商必须支持 Responses API" : "Anthropic Messages API 兼容地址"}
+              hint={protocol === "openai" ? t("editor.baseUrlOpenai") : t("editor.baseUrlAnthropic")}
             >
               <Input
                 accessibilityLabel="Base URL"
@@ -522,27 +541,34 @@ export function ProviderEditor({
               label="API Key"
               hint={
                 keyStored
-                  ? "留空表示保留已保存的密钥"
+                  ? t("editor.keyKeep")
                   : target.kind === "duplicate"
-                    ? "复制不会带上原来的密钥，请重新填写"
-                    : "保存在 Paseo 的 config.json 中，只在启动这个 Provider 时注入"
+                    ? t("editor.keyDuplicate")
+                    : t("editor.keyNew")
               }
-              trailing={keyStored ? <Body muted size={12}>已保存 ••••{keyStored}</Body> : undefined}
+              error={keyError}
+              trailing={keyStored && !originChanged ? <Body muted size={12}>{t("editor.keySaved", { hint: keyStored })}</Body> : undefined}
             >
               <Input
                 accessibilityLabel="API Key"
                 value={draft.apiKey}
                 onChangeText={(apiKey) => update({ apiKey })}
-                placeholder={keyStored ? `••••••••${keyStored}` : "sk-..."}
+                placeholder={keyStored && !originChanged ? `••••••••${keyStored}` : "sk-..."}
                 secure
                 mono
               />
             </Field>
             <Divider />
             <Field
-              label="测试连接"
+              label={t("editor.test")}
               trailing={
-                <Button size="sm" icon="Activity" label={testResult ? "重新测试" : "测试连接"} busy={testing.isPending} onPress={() => testing.mutate()} />
+                <Button
+                  size="sm"
+                  icon="Activity"
+                  label={testResult ? t("editor.retest") : t("editor.test")}
+                  busy={testing.isPending}
+                  onPress={() => testing.mutate()}
+                />
               }
             >
               <TestArea pending={testing.isPending} result={testResult} existing={modelIds} onAddModel={addModel} />
@@ -552,10 +578,10 @@ export function ProviderEditor({
       </Panel>
 
       {protocol !== "acp" ? (
-        <Panel icon="Boxes" title="模型" description="点圆点设为默认模型；新建 agent 时按这里的顺序列出">
+        <Panel icon="Boxes" title={t("editor.models")} description={t("editor.modelsHint")}>
           {draft.models.length === 0 ? (
             <Body muted size={12}>
-              还没有模型。先测试连接获取服务商的模型列表，或在下方手动添加。
+              {t("editor.noModels")}
             </Body>
           ) : (
             <ModelList
@@ -571,16 +597,22 @@ export function ProviderEditor({
             <ErrorText>{contextError}</ErrorText>
           ) : draft.models.length > 0 ? (
             <Body muted size={12}>
-              {protocol === "openai" ? "codex" : "Claude Code"} 只能为整个会话设置一个上下文大小，实际使用已填写值中的最小值；留空表示使用 CLI 自带的值。拖动左侧手柄可调整模型顺序。
+              {t("editor.contextNote", { cli: protocol === "openai" ? "codex" : "Claude Code" })}
             </Body>
           ) : null}
           <Row gap={8}>
             <View style={{ flex: 1 }}>
-              <Input accessibilityLabel="新模型 ID" value={newModel} onChangeText={setNewModel} placeholder="输入模型 ID 后添加" mono />
+              <Input
+                accessibilityLabel={t("editor.newModel")}
+                value={newModel}
+                onChangeText={setNewModel}
+                placeholder={t("editor.newModelPlaceholder")}
+                mono
+              />
             </View>
             <Button
               icon="Plus"
-              label="添加"
+              label={t("common.add")}
               disabled={!newModel.trim() || modelIds.has(newModel.trim())}
               onPress={() => {
                 addModel(newModel);
@@ -596,20 +628,20 @@ export function ProviderEditor({
       ) : null}
 
       {protocol !== "acp" && draft.models.length > 0 ? (
-        <Panel icon="Workflow" title="辅助模型" description="子代理和后台任务不一定用主模型，显式指定可避免请求服务商没有的官方模型">
+        <Panel icon="Workflow" title={t("editor.aux")} description={t("editor.auxHint")}>
           <View style={{ marginHorizontal: -4 }}>
-            {auxSelect("subagent", "子代理默认模型", protocol === "anthropic" ? "CLAUDE_CODE_SUBAGENT_MODEL" : "agents.default_subagent_model")}
+            {auxSelect("subagent", t("editor.auxSubagent"), protocol === "anthropic" ? "CLAUDE_CODE_SUBAGENT_MODEL" : "agents.default_subagent_model")}
             {protocol === "anthropic" ? (
               <>
-                {auxSelect("haiku", "Haiku · 后台小任务", "ANTHROPIC_DEFAULT_HAIKU_MODEL，标题生成等后台任务使用")}
+                {auxSelect("haiku", t("editor.auxHaiku"), t("editor.auxHaikuHint"))}
                 {auxSelect("sonnet", "Sonnet", "ANTHROPIC_DEFAULT_SONNET_MODEL")}
                 {auxSelect("opus", "Opus", "ANTHROPIC_DEFAULT_OPUS_MODEL")}
               </>
             ) : (
               <>
-                {auxSelect("review", "代码审查", "review_model，用于 /review")}
-                {auxSelect("memoryExtract", "记忆提取", "memories.extract_model")}
-                {auxSelect("memoryConsolidation", "记忆整合", "memories.consolidation_model")}
+                {auxSelect("review", t("editor.auxReview"), t("editor.auxReviewHint"))}
+                {auxSelect("memoryExtract", t("editor.auxMemoryExtract"), "memories.extract_model")}
+                {auxSelect("memoryConsolidation", t("editor.auxMemoryConsolidation"), "memories.consolidation_model")}
               </>
             )}
           </View>
@@ -627,18 +659,18 @@ export function ProviderEditor({
 
       <Panel
         icon="SlidersHorizontal"
-        title="高级"
-        description={protocol === "acp" ? "额外环境变量" : "额外环境变量、禁用工具、可执行文件路径"}
+        title={t("editor.advanced")}
+        description={protocol === "acp" ? t("editor.advancedAcp") : t("editor.advancedHint")}
         onPressHeader={() => setShowAdvanced((value) => !value)}
         collapsed={!showAdvanced}
       >
-        <Field label="额外环境变量" hint="每行一个 KEY=VALUE，会覆盖模板的默认值" error={env.error}>
+        <Field label={t("editor.env")} hint={t("editor.envHint")} error={envError}>
           <Input
-            accessibilityLabel="额外环境变量"
+            accessibilityLabel={t("editor.env")}
             value={draft.envText}
             onChangeText={(envText) => update({ envText })}
             placeholder={"API_TIMEOUT_MS=3000000"}
-            invalid={!!env.error}
+            invalid={!!envError}
             multiline
             mono
           />
@@ -646,9 +678,9 @@ export function ProviderEditor({
         {protocol !== "acp" ? (
           <View style={{ flexDirection: layout.compact ? "column" : "row", gap: 16 }}>
             <View style={{ flex: 1 }}>
-              <Field label="禁用工具" hint="逗号分隔，例如 WebSearch, WebFetch">
+              <Field label={t("editor.disallowed")} hint={t("editor.disallowedHint")}>
                 <Input
-                  accessibilityLabel="禁用工具"
+                  accessibilityLabel={t("editor.disallowed")}
                   value={draft.disallowedText}
                   onChangeText={(disallowedText) => update({ disallowedText })}
                   mono
@@ -656,9 +688,9 @@ export function ProviderEditor({
               </Field>
             </View>
             <View style={{ flex: 1 }}>
-              <Field label="可执行文件" hint={`留空使用 PATH 中的 ${protocol === "anthropic" ? "claude" : "codex"}`}>
+              <Field label={t("editor.executable")} hint={t("editor.executableHint", { cli: protocol === "anthropic" ? "claude" : "codex" })}>
                 <Input
-                  accessibilityLabel="可执行文件"
+                  accessibilityLabel={t("editor.executable")}
                   value={draft.executable}
                   onChangeText={(executable) => update({ executable })}
                   placeholder={protocol === "anthropic" ? "claude" : "codex"}
@@ -687,20 +719,20 @@ export function ProviderEditor({
                 <Icon name="Info" size={14} color={colors.foregroundMuted} />
                 <View style={{ flex: 1 }}>
                   <Body muted size={12}>
-                    保存后立即写入 Paseo 配置，新建 agent 时即可选用
+                    {t("editor.saveNote")}
                   </Body>
                 </View>
               </Row>
             )}
           </View>
           <Row gap={8} style={{ justifyContent: "flex-end" }}>
-            <Button label="取消" onPress={onClose} />
+            <Button label={t("common.cancel")} onPress={onClose} />
             <Button
               variant="primary"
               icon="Check"
-              label="保存并应用"
+              label={t("editor.save")}
               busy={saving.isPending}
-              disabled={!!idError || !!env.error || !!contextError}
+              disabled={!!idError || !!envError || !!contextError || !!keyError}
               onPress={() => saving.mutate()}
             />
           </Row>

@@ -58,7 +58,7 @@ export class StateStore {
     if (data === undefined) return { version: 1, providers: {} };
     const parsed = StateSchema.safeParse(data);
     if (!parsed.success) {
-      throw new Error(`插件状态文件格式无效：${this.file}`);
+      throw new Error(`Invalid plugin state file / 插件状态文件格式无效: ${this.file}`);
     }
     return parsed.data;
   }
@@ -99,7 +99,7 @@ export class SecretStore {
     const data = await readJson(this.file);
     if (data === undefined) return { version: 1, usage: {} };
     const parsed = SecretsSchema.safeParse(data);
-    if (!parsed.success) throw new Error(`插件密钥文件格式无效：${this.file}`);
+    if (!parsed.success) throw new Error(`Invalid plugin secrets file / 插件密钥文件格式无效: ${this.file}`);
     return parsed.data;
   }
 

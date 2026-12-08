@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { Lang, Localized } from "./i18n";
 
 /**
  * Balance queries follow CC Switch's script format: the script evaluates to
@@ -11,8 +12,8 @@ export type UsageTemplateId = z.infer<typeof UsageTemplateIdSchema>;
 
 export interface UsageTemplate {
   id: UsageTemplateId;
-  name: string;
-  description: string;
+  name: Localized;
+  description: Localized;
   /** Which credentials the form asks for. Optional ones fall back to the provider's own. */
   fields: { apiKey: boolean; baseUrl: "optional" | "required"; accessToken: boolean; userId: boolean };
   code: string;
@@ -21,8 +22,11 @@ export interface UsageTemplate {
 export const USAGE_TEMPLATES: UsageTemplate[] = [
   {
     id: "general",
-    name: "通用模板",
-    description: "请求 {{baseUrl}}/user/balance，读取 balance 字段（如 DeepSeek）",
+    name: { en: "General", zh: "通用模板" },
+    description: {
+      en: "Requests {{baseUrl}}/user/balance and reads the balance field (for example DeepSeek)",
+      zh: "请求 {{baseUrl}}/user/balance，读取 balance 字段（如 DeepSeek）",
+    },
     fields: { apiKey: true, baseUrl: "optional", accessToken: false, userId: false },
     code: `({
   request: {
@@ -44,8 +48,11 @@ export const USAGE_TEMPLATES: UsageTemplate[] = [
   },
   {
     id: "newapi",
-    name: "NewAPI",
-    description: "New API / One API 站点，用访问令牌和用户 ID 查询账户额度",
+    name: { en: "NewAPI", zh: "NewAPI" },
+    description: {
+      en: "New API / One API sites: reads the account quota with an access token and user ID",
+      zh: "New API / One API 站点，用访问令牌和用户 ID 查询账户额度",
+    },
     fields: { apiKey: false, baseUrl: "required", accessToken: true, userId: true },
     code: `({
   request: {
@@ -77,8 +84,11 @@ export const USAGE_TEMPLATES: UsageTemplate[] = [
   },
   {
     id: "sub2api",
-    name: "Sub2API",
-    description: "Sub2API 中转，请求 /v1/usage 读取钱包余额和套餐额度",
+    name: { en: "Sub2API", zh: "Sub2API" },
+    description: {
+      en: "Sub2API relays: requests /v1/usage for the wallet balance and plan quota",
+      zh: "Sub2API 中转，请求 /v1/usage 读取钱包余额和套餐额度",
+    },
     fields: { apiKey: true, baseUrl: "optional", accessToken: false, userId: false },
     code: `({
   request: {
@@ -173,13 +183,19 @@ export function formatAmount(value: number, unit = "USD"): string {
   return `${amount} ${unit}`;
 }
 
-export function summarizeUsage(result: UsageResult): string {
-  if (!result.ok) return result.message || "查询失败";
+const SUMMARY = {
+  en: { failed: "Query failed", balance: "Balance", used: "Used", none: "Query succeeded but returned no balance" },
+  zh: { failed: "查询失败", balance: "余额", used: "已用", none: "查询成功，但没有返回余额" },
+} as const;
+
+export function summarizeUsage(result: UsageResult, lang: Lang): string {
+  const words = SUMMARY[lang];
+  if (!result.ok) return result.message || words.failed;
   const parts: string[] = [];
-  if (result.remaining !== undefined) parts.push(`余额 ${formatAmount(result.remaining, result.unit)}`);
+  if (result.remaining !== undefined) parts.push(`${words.balance} ${formatAmount(result.remaining, result.unit)}`);
   if (result.used !== undefined && result.total !== undefined) {
-    parts.push(`已用 ${formatAmount(result.used, result.unit)} / ${formatAmount(result.total, result.unit)}`);
+    parts.push(`${words.used} ${formatAmount(result.used, result.unit)} / ${formatAmount(result.total, result.unit)}`);
   }
-  if (parts.length === 0) parts.push("查询成功，但没有返回余额");
+  if (parts.length === 0) parts.push(words.none);
   return parts.join(" · ");
 }

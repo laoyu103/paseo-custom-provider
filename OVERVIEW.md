@@ -7,7 +7,7 @@ Each custom provider is an entry under `agents.providers` in Paseo's config. The
 | Service type | Runs through | Requirement |
 | --- | --- | --- |
 | Anthropic-compatible | Claude Code (`claude`) | The service offers an Anthropic Messages endpoint |
-| OpenAI-compatible | codex | The service supports the Responses API. Chat Completions only services cannot be used with codex |
+| OpenAI-compatible | codex | The service supports the Responses API. Services with only Chat Completions cannot be used with codex |
 | ACP agent | Your command | Any Agent Client Protocol agent |
 
 Templates are included for DeepSeek, Kimi, Zhipu GLM, Qwen (Alibaba Cloud Model Studio), MiniMax, and an OpenAI API key, plus custom entries for each type.
@@ -15,17 +15,23 @@ Templates are included for DeepSeek, Kimi, Zhipu GLM, Qwen (Alibaba Cloud Model 
 ## Features
 
 - Test connection: checks that the local CLI is installed, that the key is accepted, and sends one real request with the default model. When the service lists its models, you can add them with one tap.
-- Auxiliary models: subagents and background tasks are pointed at a model the service actually has, such as `CLAUDE_CODE_SUBAGENT_MODEL` and the haiku, sonnet, and opus mappings for Claude Code, or `agents.default_subagent_model`, `review_model`, and the memory models for codex.
-- Enable, disable, duplicate, and delete providers, and switch built-in providers on or off.
-- Import and export as JSON. Exports leave out API keys unless you confirm otherwise. Import also accepts an `agents.providers` snippet from a Paseo `config.json`.
-- Entries you wrote by hand are listed read-only until you choose to manage them with this plugin.
+- Models: drag to set their order in the agent model menu, choose the default, and set a context size per model. codex and Claude Code accept one context size per session, so the smallest value set on a provider applies.
+- Thinking levels and auxiliary models: choose the reasoning levels offered for the provider, and point subagents and background tasks at models the service actually has.
+- Balance query (optional, off by default): shows the account balance on the provider card and in a sidebar panel, using a CC Switch style script with General, NewAPI and Sub2API templates.
+- Sidebar panel: a Custom Provider row in the sidebar footer opens a panel to switch providers on or off and jump to one's settings.
+- Enable, disable, duplicate, delete, import and export as JSON. Exports leave out credentials unless you confirm otherwise. Entries you wrote by hand are listed read-only until you choose to manage them.
+- The interface follows Paseo's language setting, in English or Simplified Chinese.
 
 ## Data and security
 
-API keys are stored in the provider's `env` in Paseo's `config.json`, the same place Paseo's own documentation uses. The plugin writes through the daemon's config API, and changes apply without a reload. The plugin never sends a stored key to the app; the app only sees its last four characters. A list of the providers this plugin manages, without keys, is kept in `plugin-data/custom-providers/state.json` under the Paseo home directory.
+API keys are stored in the provider's `env` in Paseo's `config.json`, the same place Paseo's own documentation uses. The plugin writes through the daemon's config API, and changes apply without a reload. Stored keys never reach the app; it only sees their last four characters.
 
-The connection test sends requests from the daemon machine to the service URL you entered.
+A saved key belongs to the service it was saved for. If you point a provider at a different origin, you must enter a new key before testing or saving. Connection tests and balance queries follow redirects only within the same origin, so credentials are not sent to another host.
+
+Balance query credentials, such as a NewAPI access token, are kept in `plugin-data/custom-providers/secrets.json` under the Paseo home directory with owner-only permissions, and are not added to any CLI's environment. Balance scripts only describe the request and read the JSON response: they run in a separate context with no network or file access and a one second limit, and the plugin sends the request itself.
+
+Connection tests and balance queries send requests from the daemon machine to the addresses you configure.
 
 ## Requirements
 
-Paseo 0.18.2 or later, with Claude Code or codex installed on the daemon machine for the provider types you use. The plugin UI is in Simplified Chinese.
+Paseo 0.18.2 or later, with Claude Code or codex installed on the daemon machine for the provider types you use.

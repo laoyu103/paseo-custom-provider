@@ -1,6 +1,8 @@
 {
   "id": "custom-providers",
-  "media": [],
+  "media": [
+    "assets/screenshot.png"
+  ],
   "requirements": {
     "paseo": ">=0.18.2"
   },

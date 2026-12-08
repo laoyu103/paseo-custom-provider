@@ -117,7 +117,7 @@ ACP agent 不提供模板，作为"自定义"里的第三种协议。
 
 ## 6. 界面
 
-- **语言**：中文。Provider ID、环境变量名等技术字段保持原样。
+- **语言**：跟随 Paseo 的语言设置，英文为默认，简体中文时显示中文（为通过官方插件目录审核而改，审核要求默认截图为英文界面）。服务端返回的错误和测试结果也按客户端传来的语言生成。Provider ID、环境变量名等技术字段保持原样。
 - **入口**：
   - Settings → Plugins → "自定义 Provider"（`addSettingsScreen`），这是主界面。
   - Command Center 加一条"添加自定义 Provider"，直接打开新增表单。
@@ -156,3 +156,9 @@ ACP agent 不提供模板，作为"自定义"里的第三种协议。
 - 上表 4 个 codex 配置项通过 `-c` 注入后是否生效：用会派生子代理的提示词实测。
 - `paseo.config.patch()` 在插件服务端里的实际行为：是否即时生效，`removeProviders` 是否可用。
 - 设置页 UI 组件（section / card / row / input / select / switch）的确切接口。
+
+## 10. 官方插件目录审核（getpaseo/plugins#4774）的修改
+
+- **英文截图**：`assets/screenshot.png`，在 Paseo 英文界面下截取添加 Provider 表单，使用示例数据，不含真实密钥，已裁掉含主机名的侧边栏；在 `paseo-plugin.json` 的 `media` 中引用。
+- **更换服务地址需重新填写密钥**：编辑 Provider 时，如果 Base URL 的 origin 与保存时不同，保存和测试连接都要求重新填写 API Key（服务端强制，界面同步提示并禁用保存）。用量查询的已存凭证同样只发往保存时的查询地址。
+- **重定向**：测试连接和用量查询的带凭证请求只在同一 origin 内跟随重定向，跨 origin 重定向直接停止。

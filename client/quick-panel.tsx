@@ -1,4 +1,4 @@
-import { useRpc, type PluginPopoverProps, type PluginSidebarItemProps } from "@getpaseo/plugin/client";
+import { useRpc, type PluginHostProps, type PluginPopoverProps, type PluginSidebarItemProps } from "@getpaseo/plugin/client";
 import { Icon, SidebarRow, useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Pressable, Text, View } from "react-native";
@@ -21,6 +21,7 @@ import {
   useLook,
 } from "./primitives";
 import { LIST_QUERY_KEY } from "./queries";
+import { useI18n } from "./strings";
 import { UsageLine } from "./usage-display";
 
 export const MANAGER_SCREEN = "manager";
@@ -46,23 +47,24 @@ function StatusDot({ provider }: { provider: ProviderView }) {
 
 function ProviderRow({ provider, onOpen }: { provider: ProviderView; onOpen(): void }) {
   const colors = useColors();
+  const { t, lang } = useI18n();
   const toast = useToast();
   const queryClient = useQueryClient();
   const setEnabled = useRpc(setEnabledRpc);
   const toggle = useMutation({
-    mutationFn: (enabled: boolean) => setEnabled({ id: provider.id, enabled }),
+    mutationFn: (enabled: boolean) => setEnabled({ id: provider.id, enabled, lang }),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: LIST_QUERY_KEY }),
     onError: (error) => toast.error(errorMessage(error)),
   });
   const needsKey = provider.status === "needs_key";
   const missing = provider.status === "missing";
-  const warning = needsKey ? "待填写密钥，点击补上" : missing ? "配置缺失，点击重新保存" : null;
+  const warning = needsKey ? t("panel.needsKey") : missing ? t("panel.missing") : null;
 
   return (
     <Row gap={10} style={{ paddingHorizontal: 12, paddingVertical: 8 }}>
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={`编辑 ${provider.label}`}
+        accessibilityLabel={t("panel.edit", { name: provider.label })}
         onPress={onOpen}
         style={(state) => ({
           flex: 1,
@@ -94,7 +96,7 @@ function ProviderRow({ provider, onOpen }: { provider: ProviderView; onOpen(): v
         </View>
       </Pressable>
       <Toggle
-        label={`启用 ${provider.label}`}
+        label={t("list.enable", { name: provider.label })}
         value={provider.enabled}
         disabled={needsKey || missing || toggle.isPending}
         onValueChange={(value) => toggle.mutate(value)}
@@ -106,6 +108,7 @@ function ProviderRow({ provider, onOpen }: { provider: ProviderView; onOpen(): v
 function QuickPanelBody({ close, openScreen }: Pick<PluginPopoverProps, "close" | "openScreen">) {
   const colors = useColors();
   const { layout } = useLook();
+  const { t } = useI18n();
   const query = useProviderList();
   const go = (params: Record<string, string>) => {
     close();
@@ -124,9 +127,9 @@ function QuickPanelBody({ close, openScreen }: Pick<PluginPopoverProps, "close" 
           <Body muted size={12}>
             {query.data
               ? providers.length === 0
-                ? "还没有自定义 Provider"
-                : `${providers.length} 个 · ${active} 个已启用`
-              : "正在读取…"}
+                ? t("panel.empty")
+                : t("panel.summary", { count: providers.length, active })
+              : t("panel.loading")}
           </Body>
         </View>
       </Row>
@@ -144,7 +147,7 @@ function QuickPanelBody({ close, openScreen }: Pick<PluginPopoverProps, "close" 
           }}
         >
           <Icon name="TriangleAlert" size={14} color={colors.statusWarning} />
-          <Text style={{ flex: 1, fontSize: 12, color: colors.statusWarning }}>{pending} 个 Provider 还没有密钥，暂不可用</Text>
+          <Text style={{ flex: 1, fontSize: 12, color: colors.statusWarning }}>{t("panel.pending", { count: pending })}</Text>
         </Row>
       ) : null}
 
@@ -153,18 +156,18 @@ function QuickPanelBody({ close, openScreen }: Pick<PluginPopoverProps, "close" 
         <Row gap={8} style={{ padding: 16, justifyContent: "center" }}>
           <Spinner />
           <Body muted size={12}>
-            正在读取 Provider…
+            {t("panel.loadingProviders")}
           </Body>
         </Row>
       ) : query.error ? (
         <View style={{ padding: 14, gap: 8 }}>
-          <ErrorText>无法读取：{errorMessage(query.error)}</ErrorText>
-          <Button size="sm" icon="RefreshCw" label="重试" onPress={() => query.refetch()} />
+          <ErrorText>{t("panel.loadFailed", { error: errorMessage(query.error) })}</ErrorText>
+          <Button size="sm" icon="RefreshCw" label={t("common.retry")} onPress={() => query.refetch()} />
         </View>
       ) : providers.length === 0 ? (
         <View style={{ padding: 16, gap: 4, alignItems: "center" }}>
           <Body muted size={12}>
-            接入 DeepSeek、Kimi、GLM 等第三方模型服务
+            {t("panel.emptyHint")}
           </Body>
         </View>
       ) : (
@@ -177,8 +180,8 @@ function QuickPanelBody({ close, openScreen }: Pick<PluginPopoverProps, "close" 
       <Divider />
 
       <Row gap={8} style={{ paddingHorizontal: 4, paddingTop: 10, justifyContent: "flex-end" }}>
-        <Button size="sm" variant="ghost" icon="Settings2" label="管理全部" onPress={() => go({})} />
-        <Button size="sm" variant="primary" icon="Plus" label="添加 Provider" onPress={() => go({ action: "new" })} />
+        <Button size="sm" variant="ghost" icon="Settings2" label={t("panel.manage")} onPress={() => go({})} />
+        <Button size="sm" variant="primary" icon="Plus" label={t("list.add")} onPress={() => go({ action: "new" })} />
       </Row>
     </View>
   );
@@ -192,19 +195,18 @@ function QuickPanel(props: PluginPopoverProps) {
   );
 }
 
-/** A warning count on the sidebar row when a provider still needs its key. */
-function PendingBadge() {
+/**
+ * A warning count on the sidebar row when a provider still needs its key. It renders outside the
+ * plugin's LookProvider, so it takes the theme from the sidebar item's props.
+ */
+function PendingBadge({ colors }: { colors: PluginHostProps["theme"]["colors"] }) {
+  const { t } = useI18n();
   const query = useProviderList();
   const pending = query.data?.managed.filter((provider) => provider.status === "needs_key").length ?? 0;
   if (pending === 0) return null;
-  return <PendingCount count={pending} />;
-}
-
-function PendingCount({ count }: { count: number }) {
-  const colors = useColors();
   return (
     <View
-      accessibilityLabel={`${count} 个 Provider 待填写密钥`}
+      accessibilityLabel={t("panel.pendingBadge", { count: pending })}
       style={{
         minWidth: 18,
         height: 18,
@@ -215,18 +217,18 @@ function PendingCount({ count }: { count: number }) {
         backgroundColor: tint(colors.statusWarning, 0.18),
       }}
     >
-      <Text style={{ color: colors.statusWarning, fontSize: 11, fontWeight: "600" }}>{count}</Text>
+      <Text style={{ color: colors.statusWarning, fontSize: 11, fontWeight: "600" }}>{pending}</Text>
     </View>
   );
 }
 
-export function SidebarItem({ currentScreen, openScreen, openPopover }: PluginSidebarItemProps) {
+export function SidebarItem({ theme, currentScreen, openScreen, openPopover }: PluginSidebarItemProps) {
   return (
     <SidebarRow
       icon={SIDEBAR_ICON}
       label="Custom Provider"
       active={currentScreen?.screenId === MANAGER_SCREEN}
-      trailing={<PendingBadge />}
+      trailing={<PendingBadge colors={theme.colors} />}
       onPress={() => {
         // Older apps may lack popovers: fall back to the full screen.
         if (typeof openPopover === "function") openPopover(QuickPanel);

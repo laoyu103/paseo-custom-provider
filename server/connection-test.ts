@@ -1,15 +1,19 @@
 import { execCommand } from "@getpaseo/plugin/server";
+import type { Lang } from "../shared/i18n";
 import { findEndpoint } from "../shared/templates";
 import type { TestInput, TestResult, TestStep } from "../shared/types";
 import { normalizeBaseUrl } from "./entry";
+import { message } from "./messages";
+import { CrossOriginRedirectError, fetchSameOrigin } from "./safe-fetch";
 
 const REQUEST_TIMEOUT_MS = 30_000;
 
-function describeError(error: unknown): string {
+function describeError(lang: Lang, error: unknown): string {
+  if (error instanceof CrossOriginRedirectError) return message(lang, "redirect.blocked", { to: error.to });
   if (error instanceof Error) {
-    if (error.name === "TimeoutError" || error.name === "AbortError") return "请求超时";
-    const cause = (error as Error & { cause?: { code?: string; message?: string } }).cause;
-    if (cause?.code) return `${error.message}（${cause.code}）`;
+    if (error.name === "TimeoutError" || error.name === "AbortError") return message(lang, "test.timeout");
+    const cause = (error as Error & { cause?: { code?: string } }).cause;
+    if (cause?.code) return `${error.message} (${cause.code})`;
     return error.message;
   }
   return String(error);
@@ -19,33 +23,32 @@ async function readErrorBody(response: Response): Promise<string> {
   const text = (await response.text().catch(() => "")).trim();
   try {
     const parsed = JSON.parse(text) as { error?: { message?: string } | string; message?: string };
-    const message = typeof parsed.error === "string" ? parsed.error : parsed.error?.message ?? parsed.message;
-    if (message) return message.slice(0, 300);
+    const detail = typeof parsed.error === "string" ? parsed.error : parsed.error?.message ?? parsed.message;
+    if (detail) return detail.slice(0, 300);
   } catch {
     // Not JSON.
   }
   return text.slice(0, 300) || response.statusText;
 }
 
-function httpFailure(response: Response, body: string): string {
-  if (response.status === 401 || response.status === 403) return `鉴权失败（HTTP ${response.status}）：请检查 API Key。${body}`;
-  if (response.status === 404) return `接口不存在（HTTP 404）：请检查 Base URL。${body}`;
-  return `HTTP ${response.status}：${body}`;
+function isAuthFailure(status: number): boolean {
+  return status === 401 || status === 403;
 }
 
-async function checkCli(input: TestInput): Promise<TestStep> {
-  const title = "本地 CLI";
+function httpFailure(lang: Lang, response: Response, body: string): string {
+  if (isAuthFailure(response.status)) return message(lang, "test.authFailed", { status: response.status, body });
+  if (response.status === 404) return message(lang, "test.notFound", { body });
+  return message(lang, "test.http", { status: response.status, body });
+}
+
+async function checkCli(lang: Lang, input: TestInput): Promise<TestStep> {
+  const title = message(lang, "test.cli.title");
   const command = input.executable || (input.protocol === "anthropic" ? "claude" : "codex");
   try {
     const { stdout } = await execCommand(command, ["--version"], { timeout: 15_000 });
-    return { id: "cli", title, status: "ok", detail: `${command}：${stdout.trim().split("\n")[0]}` };
+    return { id: "cli", title, status: "ok", detail: `${command}: ${stdout.trim().split("\n")[0]}` };
   } catch (error) {
-    return {
-      id: "cli",
-      title,
-      status: "failed",
-      detail: `找不到或无法运行 ${command}，请先安装。${describeError(error)}`,
-    };
+    return { id: "cli", title, status: "failed", detail: message(lang, "test.cli.missing", { command, error: describeError(lang, error) }) };
   }
 }
 
@@ -57,8 +60,8 @@ function authHeaders(input: TestInput, key: string): Record<string, string> {
   return { authorization: `Bearer ${key}` };
 }
 
-async function listModels(input: TestInput, key: string): Promise<{ step: TestStep; models: string[] }> {
-  const title = "鉴权与模型列表";
+async function listModels(lang: Lang, input: TestInput, key: string): Promise<{ step: TestStep; models: string[]; authFailed: boolean }> {
+  const title = message(lang, "test.models.title");
   const base = normalizeBaseUrl(input.baseUrl);
   const endpoint = findEndpoint(input.templateId, input.endpointId);
   const url =
@@ -68,63 +71,64 @@ async function listModels(input: TestInput, key: string): Promise<{ step: TestSt
         ? `${base}/v1/models`
         : `${base}/models`;
   try {
-    const response = await fetch(url, {
+    const response = await fetchSameOrigin(url, {
       headers: authHeaders(input, key),
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
     if (!response.ok) {
       const body = await readErrorBody(response);
-      const status = response.status === 401 || response.status === 403 ? "failed" : "skipped";
-      const detail =
-        status === "failed"
-          ? httpFailure(response, body)
-          : `该服务商不提供模型列表（${httpFailure(response, body)}），请手动添加模型。`;
-      return { step: { id: "models", title, status, detail }, models: [] };
+      const authFailed = isAuthFailure(response.status);
+      const detail = authFailed
+        ? httpFailure(lang, response, body)
+        : message(lang, "test.models.noList", { failure: httpFailure(lang, response, body) });
+      return { step: { id: "models", title, status: authFailed ? "failed" : "skipped", detail }, models: [], authFailed };
     }
     const data = (await response.json()) as { data?: { id?: unknown }[] };
     const models = (data.data ?? [])
       .map((item) => item.id)
       .filter((id): id is string => typeof id === "string" && id.length > 0);
     return {
-      step: { id: "models", title, status: "ok", detail: `获取到 ${models.length} 个模型` },
+      step: { id: "models", title, status: "ok", detail: message(lang, "test.models.found", { count: models.length }) },
       models,
+      authFailed: false,
     };
   } catch (error) {
     return {
-      step: { id: "models", title, status: "failed", detail: `无法访问 ${url}：${describeError(error)}` },
+      step: { id: "models", title, status: "failed", detail: message(lang, "test.models.unreachable", { url, error: describeError(lang, error) }) },
       models: [],
+      authFailed: false,
     };
   }
 }
 
-async function requestAnthropic(base: string, key: string, model: string, input: TestInput): Promise<TestStep> {
-  const title = "真实请求（/v1/messages）";
+function reply(lang: Lang, model: string, text: string): string {
+  return message(lang, "test.request.reply", { model, text: text.trim().slice(0, 80) || message(lang, "test.request.empty") });
+}
+
+async function requestAnthropic(lang: Lang, base: string, key: string, model: string, input: TestInput): Promise<TestStep> {
+  const title = message(lang, "test.request.messages");
   try {
-    const response = await fetch(`${base}/v1/messages`, {
+    const response = await fetchSameOrigin(`${base}/v1/messages`, {
       method: "POST",
       headers: { ...authHeaders(input, key), "content-type": "application/json" },
-      body: JSON.stringify({
-        model,
-        max_tokens: 32,
-        messages: [{ role: "user", content: "Reply with exactly: OK" }],
-      }),
+      body: JSON.stringify({ model, max_tokens: 32, messages: [{ role: "user", content: "Reply with exactly: OK" }] }),
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS * 2),
     });
     if (!response.ok) {
-      return { id: "request", title, status: "failed", detail: httpFailure(response, await readErrorBody(response)) };
+      return { id: "request", title, status: "failed", detail: httpFailure(lang, response, await readErrorBody(response)) };
     }
     const data = (await response.json()) as { content?: { type: string; text?: string }[] };
-    const text = data.content?.find((part) => part.type === "text")?.text?.trim() ?? "";
-    return { id: "request", title, status: "ok", detail: `模型 ${model} 回复：${text.slice(0, 80) || "（空）"}` };
+    const text = data.content?.find((part) => part.type === "text")?.text ?? "";
+    return { id: "request", title, status: "ok", detail: reply(lang, model, text) };
   } catch (error) {
-    return { id: "request", title, status: "failed", detail: describeError(error) };
+    return { id: "request", title, status: "failed", detail: describeError(lang, error) };
   }
 }
 
 /** Reads a Responses API event stream until the first text or the end of the response. */
-async function readResponsesStream(response: Response): Promise<{ text: string; error: string | null }> {
+async function readResponsesStream(lang: Lang, response: Response): Promise<{ text: string; error: string | null }> {
   const reader = response.body?.getReader();
-  if (!reader) return { text: "", error: "响应没有内容" };
+  if (!reader) return { text: "", error: message(lang, "test.request.noBody") };
   const decoder = new TextDecoder();
   let buffer = "";
   let text = "";
@@ -148,7 +152,7 @@ async function readResponsesStream(response: Response): Promise<{ text: string; 
         }
         if (event.type === "response.output_text.delta" && event.delta) text += event.delta;
         if (event.type === "error" || event.type === "response.failed") {
-          return { text, error: event.error?.message ?? event.response?.error?.message ?? "服务商返回错误" };
+          return { text, error: event.error?.message ?? event.response?.error?.message ?? message(lang, "test.request.serviceError") };
         }
         if (event.type === "response.completed" || text.length >= 16) return { text, error: null };
       }
@@ -159,11 +163,11 @@ async function readResponsesStream(response: Response): Promise<{ text: string; 
   }
 }
 
-async function requestOpenAi(base: string, key: string, model: string, input: TestInput): Promise<TestStep> {
-  const title = "真实请求（Responses API）";
+async function requestOpenAi(lang: Lang, base: string, key: string, model: string, input: TestInput): Promise<TestStep> {
+  const title = message(lang, "test.request.responses");
   try {
     // Same shape codex sends: streamed, with instructions and structured input.
-    const response = await fetch(`${base}/responses`, {
+    const response = await fetchSameOrigin(`${base}/responses`, {
       method: "POST",
       headers: { ...authHeaders(input, key), "content-type": "application/json", accept: "text/event-stream" },
       body: JSON.stringify({
@@ -176,28 +180,26 @@ async function requestOpenAi(base: string, key: string, model: string, input: Te
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS * 2),
     });
     if (response.ok) {
-      const { text, error } = await readResponsesStream(response);
-      if (!error) return { id: "request", title, status: "ok", detail: `模型 ${model} 回复：${text.trim().slice(0, 80) || "（空）"}` };
+      const { text, error } = await readResponsesStream(lang, response);
+      if (!error) return { id: "request", title, status: "ok", detail: reply(lang, model, text) };
       return { id: "request", title, status: "failed", detail: error };
     }
-    const failure = httpFailure(response, await readErrorBody(response));
+    const failure = httpFailure(lang, response, await readErrorBody(response));
     const chatWorks = await chatCompletionsWorks(base, key, model, input);
     return {
       id: "request",
       title,
       status: "failed",
-      detail: chatWorks
-        ? `该服务商不支持 Responses API，codex 无法使用（Chat Completions 可用）。可以改用 OpenCode 接入。${failure}`
-        : failure,
+      detail: chatWorks ? message(lang, "test.request.noResponses", { failure }) : failure,
     };
   } catch (error) {
-    return { id: "request", title, status: "failed", detail: describeError(error) };
+    return { id: "request", title, status: "failed", detail: describeError(lang, error) };
   }
 }
 
 async function chatCompletionsWorks(base: string, key: string, model: string, input: TestInput): Promise<boolean> {
   try {
-    const response = await fetch(`${base}/chat/completions`, {
+    const response = await fetchSameOrigin(`${base}/chat/completions`, {
       method: "POST",
       headers: { ...authHeaders(input, key), "content-type": "application/json" },
       body: JSON.stringify({ model, max_tokens: 16, messages: [{ role: "user", content: "Reply with exactly: OK" }] }),
@@ -209,35 +211,39 @@ async function chatCompletionsWorks(base: string, key: string, model: string, in
   }
 }
 
-export async function runConnectionTest(input: TestInput, key: string | null): Promise<TestResult> {
+/** `blocked` explains why a stored key may not be used for this test, such as a changed origin. */
+export async function runConnectionTest(lang: Lang, input: TestInput, key: string | null, blocked?: string): Promise<TestResult> {
   if (input.protocol === "acp") {
-    return {
-      steps: [{ id: "cli", title: "ACP agent", status: "skipped", detail: "ACP agent 不需要测试连接，保存后在 Paseo 中直接使用即可。" }],
-      models: [],
-    };
+    return { steps: [{ id: "cli", title: "ACP agent", status: "skipped", detail: message(lang, "test.acp") }], models: [] };
   }
   const base = normalizeBaseUrl(input.baseUrl);
-  const steps: TestStep[] = [await checkCli(input)];
+  const steps: TestStep[] = [await checkCli(lang, input)];
+  const modelsTitle = message(lang, "test.models.title");
   if (!/^https?:\/\//.test(base)) {
-    steps.push({ id: "models", title: "鉴权与模型列表", status: "failed", detail: "Base URL 必须以 http:// 或 https:// 开头" });
+    steps.push({ id: "models", title: modelsTitle, status: "failed", detail: message(lang, "test.badUrl") });
+    return { steps, models: [] };
+  }
+  if (blocked) {
+    steps.push({ id: "models", title: modelsTitle, status: "failed", detail: blocked });
     return { steps, models: [] };
   }
   if (!key) {
-    steps.push({ id: "models", title: "鉴权与模型列表", status: "failed", detail: "请先填写 API Key" });
+    steps.push({ id: "models", title: modelsTitle, status: "failed", detail: message(lang, "test.noKey") });
     return { steps, models: [] };
   }
-  const listed = await listModels(input, key);
+  const listed = await listModels(lang, input, key);
   steps.push(listed.step);
   const model = input.model || listed.models[0] || "";
+  const requestTitle = message(lang, "test.request.title");
   if (!model) {
-    steps.push({ id: "request", title: "真实请求", status: "skipped", detail: "请先添加一个模型，再测试真实请求。" });
-  } else if (listed.step.status === "failed" && /鉴权失败/.test(listed.step.detail)) {
-    steps.push({ id: "request", title: "真实请求", status: "skipped", detail: "鉴权未通过，已跳过。" });
+    steps.push({ id: "request", title: requestTitle, status: "skipped", detail: message(lang, "test.request.noModel") });
+  } else if (listed.authFailed) {
+    steps.push({ id: "request", title: requestTitle, status: "skipped", detail: message(lang, "test.request.authSkipped") });
   } else {
     steps.push(
       input.protocol === "anthropic"
-        ? await requestAnthropic(base, key, model, input)
-        : await requestOpenAi(base, key, model, input),
+        ? await requestAnthropic(lang, base, key, model, input)
+        : await requestOpenAi(lang, base, key, model, input),
     );
   }
   return { steps, models: listed.models };

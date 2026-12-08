@@ -1,6 +1,10 @@
 import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
+import { LangSchema } from "./i18n";
 import { UsageConfigSchema, UsageResultSchema, UsageSecretsInputSchema } from "./usage";
+
+/** The app language, for messages the server writes. */
+const lang = LangSchema.default("en");
 import {
   ImportDecisionSchema,
   ProtocolSchema,
@@ -25,31 +29,31 @@ export const listRpc = defineRpc({
 
 export const saveRpc = defineRpc({
   name: "providers.save",
-  input: SaveInputSchema,
+  input: SaveInputSchema.extend({ lang }),
   output: z.object({ provider: ProviderViewSchema }),
 });
 
 export const deleteRpc = defineRpc({
   name: "providers.delete",
-  input: z.object({ id: z.string() }),
+  input: z.object({ id: z.string(), lang }),
   output: z.object({ ok: z.literal(true) }),
 });
 
 export const setEnabledRpc = defineRpc({
   name: "providers.set-enabled",
-  input: z.object({ id: z.string(), enabled: z.boolean() }),
+  input: z.object({ id: z.string(), enabled: z.boolean(), lang }),
   output: z.object({ ok: z.literal(true) }),
 });
 
 export const adoptRpc = defineRpc({
   name: "providers.adopt",
-  input: z.object({ id: z.string() }),
+  input: z.object({ id: z.string(), lang }),
   output: z.object({ provider: ProviderViewSchema }),
 });
 
 export const testRpc = defineRpc({
   name: "providers.test",
-  input: TestInputSchema,
+  input: TestInputSchema.extend({ lang }),
   output: TestResultSchema,
 });
 
@@ -61,19 +65,19 @@ export const exportRpc = defineRpc({
 
 export const importPreviewRpc = defineRpc({
   name: "providers.import-preview",
-  input: z.object({ json: z.string() }),
+  input: z.object({ json: z.string(), lang }),
   output: z.object({ items: z.array(ImportPreviewItemSchema), skipped: z.array(z.string()) }),
 });
 
 export const importApplyRpc = defineRpc({
   name: "providers.import-apply",
-  input: z.object({ json: z.string(), decisions: z.record(z.string(), ImportDecisionSchema) }),
+  input: z.object({ json: z.string(), decisions: z.record(z.string(), ImportDecisionSchema), lang }),
   output: z.object({ imported: z.array(z.string()), needsKey: z.array(z.string()) }),
 });
 
 export const usageQueryRpc = defineRpc({
   name: "usage.query",
-  input: z.object({ id: z.string(), force: z.boolean() }),
+  input: z.object({ id: z.string(), force: z.boolean(), lang }),
   /** Null when the provider queries only on demand and has not been queried yet. */
   output: z.object({ result: UsageResultSchema.nullable() }),
 });
@@ -87,6 +91,7 @@ export const usageTestRpc = defineRpc({
     providerApiKey: z.string().optional(),
     usage: UsageConfigSchema,
     usageSecrets: UsageSecretsInputSchema,
+    lang,
   }),
   output: z.object({ result: UsageResultSchema, raw: z.string().nullable(), url: z.string().nullable() }),
 });

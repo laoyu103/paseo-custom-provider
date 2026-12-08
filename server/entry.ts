@@ -1,4 +1,6 @@
+import type { Lang } from "../shared/i18n";
 import { findTemplate } from "../shared/templates";
+import { message } from "./messages";
 import type { ModelEntry, Protocol, StoredProvider, Thinking } from "../shared/types";
 import {
   AuxModelsSchema,
@@ -289,18 +291,18 @@ export function parseEntry(
 }
 
 /** Validates a provider before it is written, in Chinese for the UI. */
-export function validateProvider(provider: StoredProvider): string | null {
+export function validateProvider(lang: Lang, provider: StoredProvider): string | null {
   if (provider.protocol === "acp") {
-    return provider.acpCommand.length === 0 ? "请填写 ACP agent 的启动命令" : null;
+    return provider.acpCommand.length === 0 ? message(lang, "validate.acpCommand") : null;
   }
-  if (!/^https?:\/\/\S+$/.test(normalizeBaseUrl(provider.baseUrl))) return "Base URL 必须以 http:// 或 https:// 开头";
-  if (provider.models.length === 0) return "请至少添加一个模型";
-  if (!provider.models.some((model) => model.id === provider.defaultModel)) return "请选择默认模型";
+  if (!/^https?:\/\/\S+$/.test(normalizeBaseUrl(provider.baseUrl))) return message(lang, "validate.badUrl");
+  if (provider.models.length === 0) return message(lang, "validate.noModels");
+  if (!provider.models.some((model) => model.id === provider.defaultModel)) return message(lang, "validate.noDefault");
   if (provider.thinking && provider.thinking.levels.length > 0) {
     const known = new Set(THINKING_LEVELS[provider.protocol].map((level) => level.id));
     const unknown = provider.thinking.levels.find((level) => !known.has(level));
-    if (unknown) return `不支持的思考强度：${unknown}`;
-    if (!provider.thinking.levels.includes(provider.thinking.default)) return "默认思考强度必须是已启用的档位之一";
+    if (unknown) return message(lang, "validate.badThinking", { level: unknown });
+    if (!provider.thinking.levels.includes(provider.thinking.default)) return message(lang, "validate.thinkingDefault");
   }
   return null;
 }
