@@ -26,6 +26,15 @@ import {
 } from "./primitives";
 import { LIST_QUERY_KEY } from "./queries";
 import { useI18n } from "./strings";
+import { downloadTextFile, FileTooLargeError, filesSupported, pickTextFile } from "./web";
+
+/** e.g. `paseo-custom-providers-2026-12-08.json`, flagged when it holds plain-text keys. */
+function exportFileName(includeKeys: boolean): string {
+  const now = new Date();
+  const pad = (value: number) => String(value).padStart(2, "0");
+  const date = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+  return `paseo-custom-providers-${date}${includeKeys ? "-with-keys" : ""}.json`;
+}
 
 function PageHeader({ title, subtitle, onBack }: { title: string; subtitle: string; onBack(): void }) {
   const { t } = useI18n();
@@ -49,7 +58,19 @@ export function ExportView({ providers, onClose }: { providers: ProviderView[]; 
   const [selected, setSelected] = useState<Set<string>>(() => new Set(providers.map((provider) => provider.id)));
   const [includeKeys, setIncludeKeys] = useState(false);
   const [confirmKeys, setConfirmKeys] = useState(false);
-  const exporting = useMutation({ mutationFn: () => runExport({ ids: [...selected], includeKeys }) });
+  const exporting = useMutation({
+    mutationFn: async (mode: "download" | "copy") => {
+      const { json, count } = await runExport({ ids: [...selected], includeKeys });
+      if (mode === "download") {
+        const name = exportFileName(includeKeys);
+        downloadTextFile(name, json);
+        return t("export.downloaded", { count, name });
+      }
+      await copyText(json);
+      return t("export.copied", { count });
+    },
+    onSuccess: (message) => toast.show(message, { variant: "success" }),
+  });
 
   const toggle = (id: string, value: boolean) => {
     exporting.reset();
@@ -100,39 +121,27 @@ export function ExportView({ providers, onClose }: { providers: ProviderView[]; 
           />
         }
       />
-      <Row style={{ justifyContent: "flex-end" }}>
+      <Row gap={8} wrap style={{ justifyContent: "flex-end" }}>
         <Button
-          variant="primary"
-          icon="FileJson"
-          label={t("export.generate")}
-          disabled={selected.size === 0}
-          busy={exporting.isPending}
-          onPress={() => exporting.mutate()}
+          variant={filesSupported ? "secondary" : "primary"}
+          icon="Copy"
+          label={t("export.copyJson")}
+          disabled={selected.size === 0 || exporting.isPending}
+          busy={exporting.isPending && exporting.variables === "copy"}
+          onPress={() => exporting.mutate("copy")}
         />
+        {filesSupported ? (
+          <Button
+            variant="primary"
+            icon="Download"
+            label={t("export.download")}
+            disabled={selected.size === 0 || exporting.isPending}
+            busy={exporting.isPending && exporting.variables === "download"}
+            onPress={() => exporting.mutate("download")}
+          />
+        ) : null}
       </Row>
       {exporting.error ? <ErrorText>{errorMessage(exporting.error)}</ErrorText> : null}
-      {exporting.data ? (
-        <Panel
-          icon="FileJson"
-          title={t("export.output", { count: exporting.data.count })}
-          description={includeKeys ? t("export.withKeys") : t("export.withoutKeys")}
-          trailing={
-            <Button
-              size="sm"
-              icon="Copy"
-              label={t("common.copy")}
-              onPress={() =>
-                copyText(exporting.data!.json).then(
-                  () => toast.show(t("export.copied"), { variant: "success" }),
-                  (error) => toast.error(errorMessage(error)),
-                )
-              }
-            />
-          }
-        >
-          <Input accessibilityLabel={t("export.title")} value={exporting.data.json} onChangeText={() => {}} multiline mono editable={false} />
-        </Panel>
-      ) : null}
       <Modal title={t("export.confirmTitle")} open={confirmKeys} onOpenChange={setConfirmKeys}>
         <Modal.Content>
           <Body>{t("export.confirmBody")}</Body>
@@ -209,6 +218,9 @@ function DecisionCard({
   );
 }
 
+/** Large enough for a whole Paseo config.json; anything bigger is not something we exported. */
+const MAX_IMPORT_BYTES = 5 * 1024 * 1024;
+
 export function ImportView({ onClose }: { onClose(): void }) {
   const { t, lang } = useI18n();
   const toast = useToast();
@@ -216,10 +228,11 @@ export function ImportView({ onClose }: { onClose(): void }) {
   const preview = useRpc(importPreviewRpc);
   const apply = useRpc(importApplyRpc);
   const [json, setJson] = useState("");
+  const [fileName, setFileName] = useState<string | null>(null);
   const [choices, setChoices] = useState<Record<string, { choice: DecisionChoice; newId: string }>>({});
 
   const previewing = useMutation({
-    mutationFn: () => preview({ json, lang }),
+    mutationFn: (text: string) => preview({ json: text, lang }),
     onSuccess: ({ items }) =>
       setChoices(Object.fromEntries(items.map((item) => [item.id, { choice: "skip" as const, newId: `${item.id}-imported` }]))),
   });
@@ -246,6 +259,22 @@ export function ImportView({ onClose }: { onClose(): void }) {
     },
   });
 
+  const chooseFile = () => {
+    pickTextFile(".json,application/json", MAX_IMPORT_BYTES).then(
+      (file) => {
+        if (!file) return;
+        setJson(file.text);
+        setFileName(file.name);
+        applying.reset();
+        previewing.mutate(file.text);
+      },
+      (error) =>
+        toast.error(
+          error instanceof FileTooLargeError ? t("import.fileTooLarge", { size: error.maxBytes / 1024 / 1024 }) : errorMessage(error),
+        ),
+    );
+  };
+
   const items = previewing.data?.items ?? [];
   const renameInvalid = items.some(
     (item) => item.conflict && choices[item.id]?.choice === "rename" && !PROVIDER_ID_PATTERN.test(choices[item.id]!.newId),
@@ -254,18 +283,36 @@ export function ImportView({ onClose }: { onClose(): void }) {
   return (
     <View style={{ gap: 16 }}>
       <PageHeader title={t("import.title")} subtitle={t("import.subtitle")} onBack={onClose} />
+      {filesSupported ? (
+        <Panel
+          icon="FileJson"
+          title={t("import.file")}
+          description={fileName ? t("import.loaded", { name: fileName }) : t("import.fileHint")}
+          trailing={<Button size="sm" variant="primary" icon="FolderOpen" label={t("import.chooseFile")} busy={previewing.isPending && !!fileName} onPress={chooseFile} />}
+        >
+          {fileName && previewing.error ? <ErrorText>{errorMessage(previewing.error)}</ErrorText> : null}
+        </Panel>
+      ) : null}
       <Panel
         icon="ClipboardPaste"
-        title={t("import.paste")}
+        title={filesSupported ? t("import.pasteOr") : t("import.paste")}
         description={t("import.pasteHint")}
         trailing={
-          <Button size="sm" icon="ScanSearch" label={t("import.preview")} disabled={!json.trim()} busy={previewing.isPending} onPress={() => previewing.mutate()} />
+          <Button
+            size="sm"
+            icon="ScanSearch"
+            label={t("import.preview")}
+            disabled={!!fileName || !json.trim()}
+            busy={previewing.isPending && !fileName}
+            onPress={() => previewing.mutate(json)}
+          />
         }
       >
         <Input
           accessibilityLabel={t("import.paste")}
-          value={json}
+          value={fileName ? "" : json}
           onChangeText={(text) => {
+            setFileName(null);
             setJson(text);
             previewing.reset();
           }}
@@ -273,7 +320,7 @@ export function ImportView({ onClose }: { onClose(): void }) {
           multiline
           mono
         />
-        {previewing.error ? <ErrorText>{errorMessage(previewing.error)}</ErrorText> : null}
+        {!fileName && previewing.error ? <ErrorText>{errorMessage(previewing.error)}</ErrorText> : null}
       </Panel>
       {previewing.data ? (
         <View style={{ gap: 10 }}>
