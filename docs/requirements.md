@@ -64,7 +64,7 @@ Paseo 的 Provider 是本地 agent CLI。自定义 Provider 启动的是本机�
 
 1. **本地 CLI**：检查 claude / codex 是否安装，以及版本号。
 2. **鉴权与模型列表**：`GET {baseUrl}/models`。401 / 403 时提示 Key 无效；成功时把模型列表回填到表单。
-3. **真实请求**：
+3. **真实请求**（单独的"发送测试请求"按钮，会计费，不随测试连接自动发送）：
    - Anthropic 兼容：`POST /v1/messages`，发一条最小消息。
    - OpenAI 兼容：`POST /responses`，**使用流式请求**，格式和 codex 一致。实测发现部分中转会拒绝非流式的简单请求。
    - Responses 失败但 `POST /chat/completions` 成功时，提示"该服务商不支持 Responses API，codex 无法使用"。

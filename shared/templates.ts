@@ -7,6 +7,8 @@ export interface TemplateEndpoint {
   baseUrl: string;
   /** Where to list models when the provider's base URL has no model list. */
   modelsUrl?: string;
+  /** models.dev services whose limits apply to this endpoint, most specific first. */
+  modelsDev?: string[];
 }
 
 export interface ProviderTemplate {
@@ -47,6 +49,7 @@ export const TEMPLATES: ProviderTemplate[] = [
         label: OFFICIAL,
         baseUrl: "https://api.deepseek.com/anthropic",
         modelsUrl: "https://api.deepseek.com/models",
+        modelsDev: ["deepseek"],
       },
     ],
     recommendedModels: ["deepseek-v4-pro", "deepseek-flash"],
@@ -60,8 +63,8 @@ export const TEMPLATES: ProviderTemplate[] = [
     description: { en: "Moonshot Kimi's Anthropic-compatible API", zh: "Moonshot Kimi 的 Anthropic 兼容接口" },
     suggestedId: "kimi",
     endpoints: [
-      { id: "cn", label: CHINA, baseUrl: "https://api.moonshot.cn/anthropic", modelsUrl: "https://api.moonshot.cn/v1/models" },
-      { id: "intl", label: INTERNATIONAL, baseUrl: "https://api.moonshot.ai/anthropic", modelsUrl: "https://api.moonshot.ai/v1/models" },
+      { id: "cn", label: CHINA, baseUrl: "https://api.moonshot.cn/anthropic", modelsUrl: "https://api.moonshot.cn/v1/models", modelsDev: ["moonshotai-cn", "kimi-code-plan-cn"] },
+      { id: "intl", label: INTERNATIONAL, baseUrl: "https://api.moonshot.ai/anthropic", modelsUrl: "https://api.moonshot.ai/v1/models", modelsDev: ["moonshotai", "kimi-code-plan-global"] },
     ],
     recommendedModels: ["kimi-k3", "kimi-k3.1-pro"],
   },
@@ -73,8 +76,8 @@ export const TEMPLATES: ProviderTemplate[] = [
     description: { en: "Anthropic-compatible API of Zhipu BigModel / Z.ai", zh: "智谱 BigModel / Z.ai 的 Anthropic 兼容接口" },
     suggestedId: "glm",
     endpoints: [
-      { id: "cn", label: { en: "China (BigModel)", zh: "国内站（BigModel）" }, baseUrl: "https://open.bigmodel.cn/api/anthropic" },
-      { id: "intl", label: { en: "International (Z.ai)", zh: "国际站（Z.ai）" }, baseUrl: "https://api.z.ai/api/anthropic" },
+      { id: "cn", label: { en: "China (BigModel)", zh: "国内站（BigModel）" }, baseUrl: "https://open.bigmodel.cn/api/anthropic", modelsDev: ["zhipuai", "zhipuai-coding-plan"] },
+      { id: "intl", label: { en: "International (Z.ai)", zh: "国际站（Z.ai）" }, baseUrl: "https://api.z.ai/api/anthropic", modelsDev: ["zai", "zai-coding-plan"] },
     ],
     recommendedModels: ["glm-5.4", "glm-5.2", "glm-5.3-flash", "glm-4.7"],
     env: { API_TIMEOUT_MS: "3000000", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1" },
@@ -89,12 +92,13 @@ export const TEMPLATES: ProviderTemplate[] = [
     },
     suggestedId: "qwen",
     endpoints: [
-      { id: "cn-payg", label: { en: "China · Pay as you go", zh: "国内·按量付费" }, baseUrl: "https://dashscope.aliyuncs.com/apps/anthropic" },
-      { id: "cn-coding", label: { en: "China · Coding Plan", zh: "国内·Coding Plan" }, baseUrl: "https://coding.dashscope.aliyuncs.com/apps/anthropic" },
+      { id: "cn-payg", label: { en: "China · Pay as you go", zh: "国内·按量付费" }, baseUrl: "https://dashscope.aliyuncs.com/apps/anthropic", modelsDev: ["alibaba-cn"] },
+      { id: "cn-coding", label: { en: "China · Coding Plan", zh: "国内·Coding Plan" }, baseUrl: "https://coding.dashscope.aliyuncs.com/apps/anthropic", modelsDev: ["alibaba-coding-plan-cn", "alibaba-cn"] },
       {
         id: "intl-coding",
         label: { en: "International · Coding Plan", zh: "国际·Coding Plan" },
         baseUrl: "https://coding-intl.dashscope.aliyuncs.com/apps/anthropic",
+        modelsDev: ["alibaba-coding-plan", "alibaba"],
       },
     ],
     recommendedModels: ["qwen3.7-max", "qwen3.7-plus", "qwen3.6-flash"],
@@ -107,8 +111,8 @@ export const TEMPLATES: ProviderTemplate[] = [
     description: { en: "MiniMax's Anthropic-compatible API", zh: "MiniMax 的 Anthropic 兼容接口" },
     suggestedId: "minimax",
     endpoints: [
-      { id: "cn", label: CHINA, baseUrl: "https://api.minimax.cn/anthropic" },
-      { id: "intl", label: INTERNATIONAL, baseUrl: "https://api.minimax.io/anthropic" },
+      { id: "cn", label: CHINA, baseUrl: "https://api.minimax.cn/anthropic", modelsDev: ["minimax-cn", "minimax-cn-coding-plan"] },
+      { id: "intl", label: INTERNATIONAL, baseUrl: "https://api.minimax.io/anthropic", modelsDev: ["minimax", "minimax-coding-plan"] },
     ],
     recommendedModels: ["MiniMax-M4", "MiniMax-M3.1-Flash"],
   },
@@ -134,7 +138,7 @@ export const TEMPLATES: ProviderTemplate[] = [
       zh: "用按量计费的 OpenAI API Key 运行 codex，与 ChatGPT 账号登录的官方 codex 并存",
     },
     suggestedId: "openai-api",
-    endpoints: [{ id: "default", label: OFFICIAL, baseUrl: "https://api.openai.com/v1" }],
+    endpoints: [{ id: "default", label: OFFICIAL, baseUrl: "https://api.openai.com/v1", modelsDev: ["openai"] }],
     recommendedModels: [],
   },
   {

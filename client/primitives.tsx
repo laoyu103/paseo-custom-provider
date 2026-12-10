@@ -441,12 +441,27 @@ export function Pill({ label, tone = "neutral", dot, mono, icon }: { label: stri
 }
 
 /** A selectable chip. */
-export function Chip({ label, selected, onPress, icon }: { label: string; selected?: boolean; onPress(): void; icon?: string }) {
+export function Chip({
+  label,
+  detail,
+  accessibilityLabel,
+  selected,
+  onPress,
+  icon,
+}: {
+  label: string;
+  /** Muted text after the label, such as a model's limits. */
+  detail?: string;
+  accessibilityLabel?: string;
+  selected?: boolean;
+  onPress(): void;
+  icon?: string;
+}) {
   const colors = useColors();
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={label}
+      accessibilityLabel={accessibilityLabel ?? (detail ? `${label} ${detail}` : label)}
       accessibilityState={{ selected: !!selected }}
       onPress={onPress}
       style={(state) => ({
@@ -466,6 +481,7 @@ export function Chip({ label, selected, onPress, icon }: { label: string; select
       <Text style={{ color: selected ? colors.accent : colors.foreground, fontSize: 12, fontWeight: selected ? "600" : "400" }}>
         {label}
       </Text>
+      {detail ? <Text style={{ color: colors.foregroundMuted, fontSize: 11 }}>{detail}</Text> : null}
     </Pressable>
   );
 }

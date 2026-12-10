@@ -1,5 +1,6 @@
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { builtinModels } from "./server/cli-catalog";
+import { lookupLimits, warmCatalog } from "./server/models-dev";
 import { ProviderService } from "./server/service";
 import {
   adoptRpc,
@@ -9,6 +10,7 @@ import {
   importApplyRpc,
   importPreviewRpc,
   listRpc,
+  modelLimitsRpc,
   saveRpc,
   setEnabledRpc,
   testRpc,
@@ -18,6 +20,7 @@ import {
 
 export default function contribute(server: PluginServerContext) {
   const service = new ProviderService();
+  warmCatalog();
   server.handle(listRpc, (_input, { paseo }) => service.list(paseo));
   server.handle(saveRpc, ({ lang, ...input }, { paseo }) => service.save(paseo, lang, input));
   server.handle(deleteRpc, ({ id, lang }, { paseo }) => service.delete(paseo, lang, id));
@@ -30,5 +33,6 @@ export default function contribute(server: PluginServerContext) {
   server.handle(usageQueryRpc, async ({ id, force, lang }, { paseo }) => ({ result: await service.queryUsage(paseo, lang, id, force) }));
   server.handle(usageTestRpc, ({ lang, ...input }, { paseo }) => service.testUsage(paseo, lang, input));
   server.handle(builtinModelsRpc, async ({ protocol, executable }) => ({ models: await builtinModels(protocol, executable) }));
+  server.handle(modelLimitsRpc, ({ ids, templateId, endpointId }) => lookupLimits(ids, templateId, endpointId));
   return () => {};
 }

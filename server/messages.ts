@@ -37,10 +37,9 @@ const MESSAGES = {
     zh: "该服务商不支持 Responses API，codex 无法使用（Chat Completions 可用）。可以改用 OpenCode 接入。{{failure}}",
   },
   "test.request.noModel": {
-    en: "Add a model first, then test a real request.",
-    zh: "请先添加一个模型，再测试真实请求。",
+    en: "Add a model and choose a default first, then send a test request.",
+    zh: "请先添加模型并设置默认模型，再发送测试请求。",
   },
-  "test.request.authSkipped": { en: "Skipped because authentication failed.", zh: "鉴权未通过，已跳过。" },
   "test.acp": {
     en: "ACP agents need no connection test. Save and use it in Paseo.",
     zh: "ACP agent 不需要测试连接，保存后在 Paseo 中直接使用即可。",

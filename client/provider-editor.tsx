@@ -1,19 +1,21 @@
 import { useRpc } from "@getpaseo/plugin/client";
 import { Icon, SettingsSelect, useToast } from "@getpaseo/plugin/client/ui";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Pressable, View } from "react-native";
-import { builtinModelsRpc, saveRpc, testRpc } from "../shared/rpc";
+import { builtinModelsRpc, modelLimitsRpc, saveRpc, testRpc } from "../shared/rpc";
 import { pick, type Lang } from "../shared/i18n";
 import { findTemplate, PROTOCOL_LABELS, TEMPLATES, type ProviderTemplate } from "../shared/templates";
 import { originOfUrl } from "../shared/url";
 import {
   AuxModelsSchema,
   DEFAULT_CONTEXT_WINDOW,
+  DEFAULT_MAX_OUTPUT,
   defaultThinking,
   PROVIDER_ID_PATTERN,
   THINKING_LEVELS,
   type AuxModels,
+  type ModelLimits,
   type Protocol,
   type ProviderView,
   type StoredProvider,
@@ -42,7 +44,7 @@ import {
   useColors,
   useLook,
 } from "./primitives";
-import { ModelList, parseContext, type ModelDraft } from "./model-list";
+import { formatContext, ModelList, parseContext, type ModelDraft } from "./model-list";
 import { LIST_QUERY_KEY } from "./queries";
 import { useI18n } from "./strings";
 import { USAGE_QUERY_KEY } from "./usage-display";
@@ -98,7 +100,12 @@ function fromTemplate(template: ProviderTemplate, taken: ReadonlySet<string>, la
     endpointId: endpoint.id,
     baseUrl: endpoint.baseUrl,
     apiKey: "",
-    models: template.recommendedModels.map((id) => ({ id, contextText: String(DEFAULT_CONTEXT_WINDOW) })),
+    models: template.recommendedModels.map((id) => ({
+      id,
+      contextText: String(DEFAULT_CONTEXT_WINDOW),
+      outputText: template.protocol === "anthropic" ? String(DEFAULT_MAX_OUTPUT) : "",
+      autoFill: true,
+    })),
     defaultModel: template.recommendedModels[0] ?? "",
     aux: AuxModelsSchema.parse(template.defaultAux ?? {}),
     thinking: templateThinking(template),
@@ -123,6 +130,7 @@ function fromProvider(provider: StoredProvider): Draft {
       id: model.id,
       ...(model.label ? { label: model.label } : {}),
       contextText: model.contextWindow ? String(model.contextWindow) : "",
+      outputText: model.maxOutputTokens ? String(model.maxOutputTokens) : "",
     })),
     defaultModel: provider.defaultModel,
     aux: provider.aux,
@@ -141,6 +149,11 @@ function initialDraft(target: EditorTarget, taken: ReadonlySet<string>, lang: La
   const draft = fromProvider(target.provider);
   if (target.kind === "edit") return draft;
   return { ...draft, id: uniqueId(`${target.provider.id}-copy`, taken), label: copyLabel };
+}
+
+/** A catalog value the editor accepts as a size, or null. */
+function usable(tokens: number | null | undefined): number | null {
+  return tokens && Number.isInteger(tokens) && tokens >= 1_000 && tokens <= 100_000_000 ? tokens : null;
 }
 
 const STEP_LOOK = {
@@ -168,14 +181,21 @@ function StepRow({ step }: { step: TestStep }) {
 }
 
 function TestArea({
-  pending,
+  pendingText,
   result,
   existing,
+  detailFor,
+  limitsUnavailable,
   onAddModel,
 }: {
-  pending: boolean;
+  /** What is running, or null when idle. Earlier results stay visible above it. */
+  pendingText: string | null;
   result: TestResult | null;
   existing: Set<string>;
+  /** "context / output" for a listed model, or undefined while the limits load. */
+  detailFor(id: string): string | undefined;
+  /** The models.dev catalog could not be read, so the sizes shown are defaults. */
+  limitsUnavailable: boolean;
   onAddModel(id: string): void;
 }) {
   const colors = useColors();
@@ -193,14 +213,7 @@ function TestArea({
         borderColor: result ? tint(passed ? colors.statusSuccess : colors.statusDanger, 0.3) : colors.border,
       }}
     >
-      {pending ? (
-        <Row gap={10}>
-          <Spinner />
-          <Body muted size={12}>
-            {t("editor.testing")}
-          </Body>
-        </Row>
-      ) : result ? (
+      {result ? (
         <>
           {result.steps.map((step) => (
             <StepRow key={step.id} step={step} />
@@ -213,17 +226,30 @@ function TestArea({
               </Body>
               <Row wrap gap={6}>
                 {fetched.map((id) => (
-                  <Chip key={id} icon="Plus" label={id} onPress={() => onAddModel(id)} />
+                  <Chip key={id} icon="Plus" label={id} detail={detailFor(id)} onPress={() => onAddModel(id)} />
                 ))}
               </Row>
+              {limitsUnavailable ? (
+                <Body muted size={12}>
+                  {t("editor.limitsUnavailable")}
+                </Body>
+              ) : null}
             </View>
           ) : null}
         </>
-      ) : (
+      ) : pendingText ? null : (
         <Body muted size={12}>
           {t("editor.testIntro")}
         </Body>
       )}
+      {pendingText ? (
+        <Row gap={10}>
+          <Spinner />
+          <Body muted size={12}>
+            {pendingText}
+          </Body>
+        </Row>
+      ) : null}
     </View>
   );
 }
@@ -303,6 +329,7 @@ export function ProviderEditor({
   const save = useRpc(saveRpc);
   const test = useRpc(testRpc);
   const builtinModels = useRpc(builtinModelsRpc);
+  const lookupLimits = useRpc(modelLimitsRpc);
   const editing = target.kind === "edit" ? target.provider : null;
   const otherIds = useMemo(() => {
     const ids = new Set(takenIds);
@@ -356,9 +383,64 @@ export function ProviderEditor({
       ),
     }));
   }, [catalog.data, builtin]);
-  const contextError = draft.models.some((model) => Number.isNaN(parseContext(model.contextText)))
+  const contextError = draft.models.some(
+    (model) => Number.isNaN(parseContext(model.contextText)) || (protocol === "anthropic" && Number.isNaN(parseContext(model.outputText))),
+  )
     ? t("editor.contextInvalid")
     : null;
+
+  // Limits from models.dev for the listed and configured models. The key changes only when a model
+  // is added or removed, not while its sizes are typed.
+  const lookupIds = useMemo(
+    () => [...new Set([...(testResult?.models ?? []), ...draft.models.map((model) => model.id)])].sort(),
+    [testResult, draft.models],
+  );
+  const limitsQuery = useQuery({
+    queryKey: ["custom-providers", "model-limits", draft.templateId, draft.endpointId, lookupIds.join("\n")],
+    queryFn: async () => ({
+      ids: lookupIds,
+      ...(await lookupLimits({ ids: lookupIds, templateId: draft.templateId, endpointId: draft.endpointId })),
+    }),
+    enabled: protocol !== "acp" && lookupIds.length > 0,
+    // An answer without the catalog is not worth keeping: ask again until the daemon has it.
+    staleTime: (query) => (query.state.data?.available ? 60 * 60_000 : 0),
+    refetchInterval: (query) => (query.state.data && !query.state.data.available ? 60_000 : false),
+    placeholderData: keepPreviousData,
+  });
+  const limits = limitsQuery.data?.limits ?? {};
+  const limitsReady = !!limitsQuery.data?.available && !limitsQuery.isPlaceholderData;
+  const limitsUnavailable = limitsQuery.data?.available === false || limitsQuery.isError;
+  // Prefill order: codex's own window, then models.dev, then the defaults.
+  const autoLimits = (id: string, known: ModelLimits | undefined) => ({
+    contextText: builtin.has(id) ? "" : String(usable(known?.context) ?? DEFAULT_CONTEXT_WINDOW),
+    outputText: protocol === "anthropic" ? String(usable(known?.output) ?? DEFAULT_MAX_OUTPUT) : "",
+  });
+  const limitsDetail = (id: string): string | undefined => {
+    if (!limitsQuery.data) return undefined;
+    const known = limits[id];
+    const context = builtin.get(id) ?? usable(known?.context) ?? DEFAULT_CONTEXT_WINDOW;
+    // codex has no output setting, so only a known output is worth showing there.
+    const output = protocol === "anthropic" ? (usable(known?.output) ?? DEFAULT_MAX_OUTPUT) : usable(known?.output);
+    return output ? `${formatContext(context)} / ${formatContext(output)}` : formatContext(context);
+  };
+  // Rows added with default sizes take the catalog's once its answer covers them. For codex, wait
+  // for its own catalog too, since a model it knows keeps codex's window.
+  const codexReady = protocol !== "openai" || catalog.isFetched;
+  useEffect(() => {
+    const data = limitsQuery.data;
+    if (!data || !limitsReady || !codexReady) return;
+    const covered = new Set(data.ids);
+    setDraft((current) => {
+      if (!current.models.some((model) => model.autoFill && covered.has(model.id))) return current;
+      return {
+        ...current,
+        models: current.models.map((model) =>
+          model.autoFill && covered.has(model.id) ? { ...model, ...autoLimits(model.id, data.limits[model.id]), autoFill: false } : model,
+        ),
+      };
+    });
+    // autoLimits reads only builtin and protocol, both listed.
+  }, [limitsQuery.data, limitsReady, codexReady, builtin, protocol]);
 
   const changeEndpoint = (endpointId: string) => {
     const endpoint = template.endpoints.find((item) => item.id === endpointId);
@@ -371,7 +453,11 @@ export function ProviderEditor({
     if (!trimmed || modelIds.has(trimmed)) return;
     setDraft((current) => ({
       ...current,
-      models: [...current.models, { id: trimmed, contextText: builtin.has(trimmed) ? "" : String(DEFAULT_CONTEXT_WINDOW) }],
+      models: [
+        ...current.models,
+        // Already looked up when it came from the test's list; otherwise the lookup fills it in.
+        { id: trimmed, ...autoLimits(trimmed, limits[trimmed]), autoFill: !(limitsReady && limitsQuery.data!.ids.includes(trimmed)) },
+      ],
       defaultModel: current.defaultModel || trimmed,
     }));
   };
@@ -390,8 +476,9 @@ export function ProviderEditor({
     });
   };
 
+  // A connection test starts over; a request test adds its step to what the connection test found.
   const testing = useMutation({
-    mutationFn: () =>
+    mutationFn: (mode: "connection" | "request") =>
       test({
         protocol,
         templateId: draft.templateId,
@@ -401,11 +488,25 @@ export function ProviderEditor({
         existingId: editing?.id ?? null,
         model: draft.defaultModel,
         executable: draft.executable.trim(),
+        mode,
         lang,
       }),
-    onSuccess: setTestResult,
+    onMutate: (mode) => {
+      if (mode === "connection") setTestResult(null);
+    },
+    onSuccess: (result, mode) =>
+      setTestResult((current) =>
+        mode === "connection" || !current
+          ? result
+          : { steps: [...current.steps.filter((step) => step.id !== "request"), ...result.steps], models: current.models },
+      ),
     onError: (error) => toast.error(errorMessage(error)),
   });
+  const testPendingText = !testing.isPending
+    ? null
+    : testing.variables === "request"
+      ? t("editor.requesting", { model: draft.defaultModel })
+      : t("editor.testing");
 
   const saving = useMutation({
     mutationFn: () => {
@@ -421,10 +522,12 @@ export function ProviderEditor({
         apiKey: draft.apiKey.trim() || undefined,
         models: draft.models.map((model) => {
           const contextWindow = parseContext(model.contextText);
+          const maxOutputTokens = protocol === "anthropic" ? parseContext(model.outputText) : undefined;
           return {
             id: model.id,
             ...(model.label ? { label: model.label } : {}),
             ...(contextWindow !== undefined && !Number.isNaN(contextWindow) ? { contextWindow } : {}),
+            ...(maxOutputTokens !== undefined && !Number.isNaN(maxOutputTokens) ? { maxOutputTokens } : {}),
           };
         }),
         defaultModel: draft.defaultModel,
@@ -562,16 +665,34 @@ export function ProviderEditor({
             <Field
               label={t("editor.test")}
               trailing={
-                <Button
-                  size="sm"
-                  icon="Activity"
-                  label={testResult ? t("editor.retest") : t("editor.test")}
-                  busy={testing.isPending}
-                  onPress={() => testing.mutate()}
-                />
+                <Row gap={8} wrap style={{ justifyContent: "flex-end" }}>
+                  <Button
+                    size="sm"
+                    icon="RefreshCw"
+                    label={testResult?.steps.some((step) => step.id !== "request") ? t("editor.refetchModels") : t("editor.fetchModels")}
+                    disabled={testing.isPending}
+                    busy={testing.isPending && testing.variables === "connection"}
+                    onPress={() => testing.mutate("connection")}
+                  />
+                  <Button
+                    size="sm"
+                    icon="Send"
+                    label={t("editor.sendRequest")}
+                    disabled={!draft.defaultModel || testing.isPending}
+                    busy={testing.isPending && testing.variables === "request"}
+                    onPress={() => testing.mutate("request")}
+                  />
+                </Row>
               }
             >
-              <TestArea pending={testing.isPending} result={testResult} existing={modelIds} onAddModel={addModel} />
+              <TestArea
+                pendingText={testPendingText}
+                result={testResult}
+                existing={modelIds}
+                detailFor={limitsDetail}
+                limitsUnavailable={limitsUnavailable}
+                onAddModel={addModel}
+              />
             </Field>
           </>
         )}
@@ -588,6 +709,7 @@ export function ProviderEditor({
               models={draft.models}
               defaultModel={draft.defaultModel}
               builtin={builtin}
+              showOutput={protocol === "anthropic"}
               onChange={(models) => update({ models })}
               onDefault={(id) => update({ defaultModel: id })}
               onRemove={removeModel}
@@ -597,7 +719,7 @@ export function ProviderEditor({
             <ErrorText>{contextError}</ErrorText>
           ) : draft.models.length > 0 ? (
             <Body muted size={12}>
-              {t("editor.contextNote", { cli: protocol === "openai" ? "codex" : "Claude Code" })}
+              {protocol === "anthropic" ? t("editor.limitsNote") : t("editor.contextNote", { cli: "codex" })}
             </Body>
           ) : null}
           <Row gap={8}>

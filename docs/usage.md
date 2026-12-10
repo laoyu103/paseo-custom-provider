@@ -81,13 +81,14 @@ paseo plugin install "$PWD"
 
 ### 3. 测试连接（建议每次都做）
 
-点"测试连接"，插件会依次检查三项：
+点"获取模型列表"，插件会检查两项，不消耗 token：
 
 1. **本地 CLI**：`claude` 或 `codex` 是否已安装，以及版本号。
 2. **鉴权与模型列表**：Key 是否有效。服务商提供模型列表时，会把模型列出来。
-3. **真实请求**：用默认模型发一条最小请求。OpenAI 兼容服务按 codex 的方式测试 Responses API；如果只有 Chat Completions 可用，会明确提示"codex 无法使用"。
 
-测试成功后，服务商返回的模型会显示成一排按钮，点一下即可加入模型列表。
+需要确认 Key 能真正调用模型时，再点旁边的"发送测试请求"。它用默认模型发一条最小请求，**会计费**；思考模型可能先思考一段再回复，这部分也计费。OpenAI 兼容服务按 codex 的方式测试 Responses API；如果只有 Chat Completions 可用，会明确提示"codex 无法使用"。结果会追加在模型列表结果的下面。
+
+测试成功后，服务商返回的模型会显示成一排按钮，名称后面是"上下文 / 输出上限"（比如 `deepseek-v4-pro 1M / 384K`）。数值按 1K = 1024 和 1K = 1000 各换算一次，取更整的那个：1048576 显示为 1M，131072 和 128000 都显示为 128K，1050000 显示为 1.05M，点一下即可加入模型列表。codex 类型的 Provider 没有输出上限设置，只有 models.dev 查得到时才显示输出上限。
 
 ### 4. 模型
 
@@ -96,9 +97,13 @@ paseo plugin install "$PWD"
 - 服务商不提供模型列表时，在下方输入模型 ID 手动添加。
 - **上下文（token）**：模型的上下文窗口大小，决定对话多长时自动压缩。可以写 `128000`，也可以写 `128k`、`1m`。
   - codex 自带元数据的模型（如 gpt-6.2-sol）默认留空，使用 codex 自带的值，输入框里显示为"内置 500K"之类的提示。
-  - 其它模型默认填 **128000**。对目前常见的、上下文在 128K 以上的模型都安全，代价是对话压缩得早一些。服务商文档写明更大窗口的（比如 DeepSeek、Kimi、GLM 写的是 1M），可以改大。
-  - codex（`model_context_window`）和 Claude Code（`CLAUDE_CODE_AUTO_COMPACT_WINDOW`）都只能为整个会话设置一个值，所以实际生效的是这个 Provider 所有模型里**最小的那个值**。
+  - 其它模型按 [models.dev](https://models.dev) 匹配模型 ID 预填，不区分大小写（中转常把 `MiniMax-M3.1-Flash` 写成 `minimax-m3.1-flash`）。带命名空间前缀的 ID（如 `openai/gpt-5`、`global:glm-5.3`）整体查不到时，会去掉前缀再查一次。
+  - 同一个 ID 在多家服务商下数值不同时，优先用模板对应的服务商（比如 Kimi 国内站对应 `moonshotai-cn`），其次用模型原厂；都没有时，只有超过半数的服务商给出同一个值才采用。像 `auto` 这种在各家指代不同东西的 ID，会视为查不到。
+  - models.dev 也查不到的模型填 **128000**。对目前常见的、上下文在 128K 以上的模型都安全，代价是对话压缩得早一些。
+  - codex（`model_context_window`）和 Claude Code（`CLAUDE_CODE_AUTO_COMPACT_WINDOW`）都只能为整个会话设置一个值，所以实际生效的是这个 Provider 所有模型里**最小的那个值**。输出上限同理。
   - 留空且 codex 不认识的模型，codex 会按 272K 处理，并提示 "Model metadata ... not found"。这条提示不影响使用。
+- **输出上限（token）**：只有 Claude Code 类型的 Provider 有这一栏，写入 `CLAUDE_CODE_MAX_OUTPUT_TOKENS`。按 models.dev 预填，查不到时填 **16384**。models.dev 里输出上限大于等于上下文的条目（照抄了上下文）视为未知。留空表示使用 Claude Code 自带的值。
+- 预填只发生在加入模型时，之后可以随时修改，已保存的值不会被自动改动。
 
 ### 5. 思考强度
 
