@@ -14,8 +14,8 @@ Templates are included for DeepSeek, Kimi, Zhipu GLM, Qwen (Alibaba Cloud Model 
 
 ## Features
 
-- Test connection: checks that the local CLI is installed, that the key is accepted, and sends one real request with the default model. When the service lists its models, you can add them with one tap.
-- Models: drag to set their order in the agent model menu, choose the default, and set a context size per model. codex and Claude Code accept one context size per session, so the smallest value set on a provider applies.
+- Test connection: checks that the local CLI is installed and that the key is accepted, without spending tokens. A separate button sends one real, billed request with the default model. When the service lists its models, each one shows its context size and output limit, and you can add it with one tap.
+- Models: drag to set their order in the agent model menu, choose the default, and set a context size per model, plus an output limit for Claude Code. New models are prefilled from codex's own catalog, then from [models.dev](https://models.dev), and otherwise get 128K context and 16K output. The CLIs accept one value of each per session, so the smallest value set on a provider applies.
 - Thinking levels and auxiliary models: choose the reasoning levels offered for the provider, and point subagents and background tasks at models the service actually has.
 - Balance query (optional, off by default): shows the account balance on the provider card and in a sidebar panel, using a CC Switch style script with General, NewAPI and Sub2API templates.
 - Sidebar panel: a Custom Provider row in the sidebar footer opens a panel to switch providers on or off and jump to one's settings.
@@ -31,6 +31,8 @@ A saved key belongs to the service it was saved for. If you point a provider at 
 Balance query credentials, such as a NewAPI access token, are kept in `plugin-data/custom-providers/secrets.json` under the Paseo home directory with owner-only permissions, and are not added to any CLI's environment. Balance scripts only describe the request and read the JSON response: they run in a separate context with no network or file access and a one second limit, and the plugin sends the request itself.
 
 Connection tests and balance queries send requests from the daemon machine to the addresses you configure.
+
+To prefill model limits, the daemon downloads the public catalog at `https://models.dev/api.json` at most once a day and keeps a compact copy in `plugin-data/custom-providers/models-dev.json`. The whole catalog is fetched and searched locally, so no model names, URLs or keys are sent. Without network access, the last copy or the defaults are used.
 
 ## Requirements
 

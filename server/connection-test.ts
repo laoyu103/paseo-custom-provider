@@ -60,7 +60,7 @@ function authHeaders(input: TestInput, key: string): Record<string, string> {
   return { authorization: `Bearer ${key}` };
 }
 
-async function listModels(lang: Lang, input: TestInput, key: string): Promise<{ step: TestStep; models: string[]; authFailed: boolean }> {
+async function listModels(lang: Lang, input: TestInput, key: string): Promise<{ step: TestStep; models: string[] }> {
   const title = message(lang, "test.models.title");
   const base = normalizeBaseUrl(input.baseUrl);
   const endpoint = findEndpoint(input.templateId, input.endpointId);
@@ -81,7 +81,7 @@ async function listModels(lang: Lang, input: TestInput, key: string): Promise<{ 
       const detail = authFailed
         ? httpFailure(lang, response, body)
         : message(lang, "test.models.noList", { failure: httpFailure(lang, response, body) });
-      return { step: { id: "models", title, status: authFailed ? "failed" : "skipped", detail }, models: [], authFailed };
+      return { step: { id: "models", title, status: authFailed ? "failed" : "skipped", detail }, models: [] };
     }
     const data = (await response.json()) as { data?: { id?: unknown }[] };
     const models = (data.data ?? [])
@@ -90,13 +90,11 @@ async function listModels(lang: Lang, input: TestInput, key: string): Promise<{ 
     return {
       step: { id: "models", title, status: "ok", detail: message(lang, "test.models.found", { count: models.length }) },
       models,
-      authFailed: false,
     };
   } catch (error) {
     return {
       step: { id: "models", title, status: "failed", detail: message(lang, "test.models.unreachable", { url, error: describeError(lang, error) }) },
       models: [],
-      authFailed: false,
     };
   }
 }
@@ -211,40 +209,40 @@ async function chatCompletionsWorks(base: string, key: string, model: string, in
   }
 }
 
-/** `blocked` explains why a stored key may not be used for this test, such as a changed origin. */
+/**
+ * `blocked` explains why a stored key may not be used for this test, such as a changed origin.
+ * A connection test checks the CLI and lists models; a request test only sends one real request.
+ */
 export async function runConnectionTest(lang: Lang, input: TestInput, key: string | null, blocked?: string): Promise<TestResult> {
   if (input.protocol === "acp") {
     return { steps: [{ id: "cli", title: "ACP agent", status: "skipped", detail: message(lang, "test.acp") }], models: [] };
   }
   const base = normalizeBaseUrl(input.baseUrl);
-  const steps: TestStep[] = [await checkCli(lang, input)];
-  const modelsTitle = message(lang, "test.models.title");
-  if (!/^https?:\/\//.test(base)) {
-    steps.push({ id: "models", title: modelsTitle, status: "failed", detail: message(lang, "test.badUrl") });
-    return { steps, models: [] };
+  const requesting = input.mode === "request";
+  const steps: TestStep[] = requesting ? [] : [await checkCli(lang, input)];
+  // Problems that stop any request are reported on the step the user asked for.
+  const stop = (detail: string): TestResult => {
+    const id = requesting ? "request" : "models";
+    const title = message(lang, requesting ? "test.request.title" : "test.models.title");
+    return { steps: [...steps, { id, title, status: "failed", detail }], models: [] };
+  };
+  if (!/^https?:\/\//.test(base)) return stop(message(lang, "test.badUrl"));
+  if (blocked) return stop(blocked);
+  if (!key) return stop(message(lang, "test.noKey"));
+
+  if (requesting) {
+    if (!input.model) {
+      const title = message(lang, "test.request.title");
+      return { steps: [{ id: "request", title, status: "skipped", detail: message(lang, "test.request.noModel") }], models: [] };
+    }
+    const step =
+      input.protocol === "anthropic"
+        ? await requestAnthropic(lang, base, key, input.model, input)
+        : await requestOpenAi(lang, base, key, input.model, input);
+    return { steps: [step], models: [] };
   }
-  if (blocked) {
-    steps.push({ id: "models", title: modelsTitle, status: "failed", detail: blocked });
-    return { steps, models: [] };
-  }
-  if (!key) {
-    steps.push({ id: "models", title: modelsTitle, status: "failed", detail: message(lang, "test.noKey") });
-    return { steps, models: [] };
-  }
+
   const listed = await listModels(lang, input, key);
   steps.push(listed.step);
-  const model = input.model || listed.models[0] || "";
-  const requestTitle = message(lang, "test.request.title");
-  if (!model) {
-    steps.push({ id: "request", title: requestTitle, status: "skipped", detail: message(lang, "test.request.noModel") });
-  } else if (listed.authFailed) {
-    steps.push({ id: "request", title: requestTitle, status: "skipped", detail: message(lang, "test.request.authSkipped") });
-  } else {
-    steps.push(
-      input.protocol === "anthropic"
-        ? await requestAnthropic(lang, base, key, model, input)
-        : await requestOpenAi(lang, base, key, model, input),
-    );
-  }
   return { steps, models: listed.models };
 }

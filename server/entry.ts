@@ -6,6 +6,7 @@ import {
   AuxModelsSchema,
   defaultThinking,
   effectiveContextWindow,
+  effectiveMaxOutput,
   StoredProviderSchema,
   THINKING_LEVELS,
 } from "../shared/types";
@@ -97,6 +98,8 @@ export function buildEntry(provider: StoredProvider, key: string | null): Provid
     }
     const window = effectiveContextWindow(provider.models);
     if (window !== null) env[CLAUDE_WINDOW_VAR] = String(window);
+    const output = effectiveMaxOutput(provider.models);
+    if (output !== null) env[CLAUDE_OUTPUT_VAR] = String(output);
     entry.env = { ...env, ...provider.extraEnv };
     if (provider.executable) entry.command = [provider.executable];
     return entry;
@@ -139,15 +142,18 @@ export function buildEntry(provider: StoredProvider, key: string | null): Provid
 
 /** Claude Code's auto-compact window, as the vendors' Claude Code guides set it. */
 const CLAUDE_WINDOW_VAR = "CLAUDE_CODE_AUTO_COMPACT_WINDOW";
+/** Claude Code's output limit per response. codex has no equivalent. */
+const CLAUDE_OUTPUT_VAR = "CLAUDE_CODE_MAX_OUTPUT_TOKENS";
 
-/** Applies a provider-wide window read back from an entry to every model. */
-function withWindow<T extends { contextWindow?: number }>(models: T[], raw: string | undefined): T[] {
-  const window = raw ? Number.parseInt(raw, 10) : Number.NaN;
-  return Number.isFinite(window) && window >= 1_000 ? models.map((model) => ({ ...model, contextWindow: window })) : models;
+/** Applies a provider-wide limit read back from an entry to every model. */
+function withLimit<T extends ModelEntry>(models: T[], field: "contextWindow" | "maxOutputTokens", raw: string | undefined): T[] {
+  const value = raw ? Number.parseInt(raw, 10) : Number.NaN;
+  return Number.isFinite(value) && value >= 1_000 ? models.map((model) => ({ ...model, [field]: value })) : models;
 }
 
 const ANTHROPIC_MANAGED_ENV = new Set([
   CLAUDE_WINDOW_VAR,
+  CLAUDE_OUTPUT_VAR,
   "ANTHROPIC_BASE_URL",
   ANTHROPIC_KEY_VAR,
   "ANTHROPIC_API_KEY",
@@ -227,7 +233,7 @@ export function parseEntry(
       endpointId: "custom",
       protocol: "anthropic",
       baseUrl: env.ANTHROPIC_BASE_URL ?? "",
-      models: withWindow(base.models, env[CLAUDE_WINDOW_VAR]),
+      models: withLimit(withLimit(base.models, "contextWindow", env[CLAUDE_WINDOW_VAR]), "maxOutputTokens", env[CLAUDE_OUTPUT_VAR]),
       aux: {
         ...base.aux,
         opus: pick("ANTHROPIC_DEFAULT_OPUS_MODEL"),
@@ -261,7 +267,7 @@ export function parseEntry(
       endpointId: "custom",
       protocol: "openai",
       baseUrl,
-      models: withWindow(base.models, overrides.get("model_context_window")),
+      models: withLimit(base.models, "contextWindow", overrides.get("model_context_window")),
       aux: {
         ...base.aux,
         subagent: pick("agents.default_subagent_model"),

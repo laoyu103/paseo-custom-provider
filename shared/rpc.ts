@@ -6,6 +6,7 @@ import { UsageConfigSchema, UsageResultSchema, UsageSecretsInputSchema } from ".
 /** The app language, for messages the server writes. */
 const lang = LangSchema.default("en");
 import {
+  ModelLimitsSchema,
   ImportDecisionSchema,
   ProtocolSchema,
   ImportPreviewItemSchema,
@@ -94,6 +95,16 @@ export const usageTestRpc = defineRpc({
     lang,
   }),
   output: z.object({ result: UsageResultSchema, raw: z.string().nullable(), url: z.string().nullable() }),
+});
+
+export const modelLimitsRpc = defineRpc({
+  name: "models.limits",
+  input: z.object({ ids: z.array(z.string()).max(2_000), templateId: z.string(), endpointId: z.string() }),
+  /**
+   * Limits models.dev lists for each ID; IDs it does not know are left out. `available` is false
+   * when the catalog could not be downloaded and no earlier copy exists.
+   */
+  output: z.object({ available: z.boolean(), limits: z.record(z.string(), ModelLimitsSchema) }),
 });
 
 export const builtinModelsRpc = defineRpc({

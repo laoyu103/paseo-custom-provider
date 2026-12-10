@@ -4,11 +4,15 @@ import { PanResponder, Platform, Pressable, Text, TextInput, View, type ViewStyl
 import { Body, IconButton, RADIUS, tint, useColors, useLook } from "./primitives";
 import { useI18n } from "./strings";
 
-/** One model row in the editor. `contextText` stays text while the user types. */
+/** One model row in the editor. The limits stay text while the user types. */
 export interface ModelDraft {
   id: string;
   label?: string;
   contextText: string;
+  /** Claude Code only; empty for codex. */
+  outputText: string;
+  /** Limits not yet looked up in the catalog. Cleared on lookup or when the user edits them. */
+  autoFill?: boolean;
 }
 
 const ROW_HEIGHT = 44;
@@ -25,11 +29,30 @@ export function parseContext(text: string): number | undefined {
   return Number.isInteger(value) && value >= 1_000 && value <= 100_000_000 ? value : Number.NaN;
 }
 
-/** 128000 → "128K", 1000000 → "1M", 258400 → "258.4K". */
+/** A size in K or M of the given kilo, or null below one K. */
+function scaled(tokens: number, kilo: number): { value: number; unit: "K" | "M" } | null {
+  if (tokens >= kilo * kilo) return { value: tokens / (kilo * kilo), unit: "M" };
+  if (tokens >= kilo) return { value: tokens / kilo, unit: "K" };
+  return null;
+}
+
+/** Decimal places needed to write `value` exactly, up to 4 for anything longer. */
+function places(value: number): number {
+  for (let digits = 0; digits <= 3; digits += 1) if (Math.abs(Number(value.toFixed(digits)) - value) < 1e-9) return digits;
+  return 4;
+}
+
+/**
+ * Vendors count sizes in K of 1000 or of 1024, so the shorter of the two wins, decimal on a tie:
+ * 128000 → "128K", 131072 → "128K", 1048576 → "1M", 393216 → "384K", 272000 → "272K",
+ * 1050000 → "1.05M".
+ */
 export function formatContext(tokens: number): string {
-  if (tokens >= 1_000_000 && tokens % 100_000 === 0) return `${tokens / 1_000_000}M`;
-  if (tokens >= 1_000) return `${Number((tokens / 1_000).toFixed(1))}K`;
-  return String(tokens);
+  const decimal = scaled(tokens, 1000);
+  const binary = scaled(tokens, 1024);
+  if (!decimal) return String(tokens);
+  const best = binary && places(binary.value) < places(decimal.value) ? binary : decimal;
+  return `${Number(best.value.toFixed(best.unit === "M" ? 2 : 1))}${best.unit}`;
 }
 
 function moveItem<T>(items: readonly T[], from: number, to: number): T[] {
@@ -117,25 +140,26 @@ function DragHandle({
   );
 }
 
-function ContextInput({
+function LimitInput({
   value,
   placeholder,
   invalid,
   label,
+  width,
   onChange,
 }: {
   value: string;
   placeholder: string;
   invalid: boolean;
   label: string;
+  width: number;
   onChange(text: string): void;
 }) {
   const colors = useColors();
-  const { t } = useI18n();
   const [focused, setFocused] = useState(false);
   return (
     <TextInput
-      accessibilityLabel={t("models.contextOf", { name: label })}
+      accessibilityLabel={label}
       value={value}
       onChangeText={onChange}
       onFocus={() => setFocused(true)}
@@ -145,7 +169,7 @@ function ContextInput({
       autoCapitalize="none"
       autoCorrect={false}
       style={{
-        width: 104,
+        width,
         height: 30,
         paddingHorizontal: 8,
         borderRadius: RADIUS.control - 2,
@@ -165,6 +189,7 @@ export function ModelList({
   models,
   defaultModel,
   builtin,
+  showOutput,
   onChange,
   onDefault,
   onRemove,
@@ -173,6 +198,8 @@ export function ModelList({
   defaultModel: string;
   /** Windows the CLI already knows, by model ID; such models may leave the size empty. */
   builtin: ReadonlyMap<string, number | null>;
+  /** Shows the output limit column, which only Claude Code reads. */
+  showOutput: boolean;
   onChange(models: ModelDraft[]): void;
   onDefault(id: string): void;
   onRemove(id: string): void;
@@ -182,6 +209,9 @@ export function ModelList({
   const { t } = useI18n();
   const [drag, setDrag] = useState<DragState | null>(null);
   const move = (from: number, to: number) => onChange(moveItem(models, from, to));
+  const inputWidth = showOutput && layout.compact ? 80 : 104;
+  const edit = (id: string, patch: Partial<ModelDraft>) =>
+    onChange(models.map((item) => (item.id === id ? { ...item, ...patch, autoFill: false } : item)));
 
   return (
     <View style={{ gap: 6 }}>
@@ -191,11 +221,18 @@ export function ModelList({
             {t("models.column")}
           </Body>
         </View>
-        <View style={{ width: 104, alignItems: "flex-end" }}>
+        <View style={{ width: inputWidth, alignItems: "flex-end" }}>
           <Body muted size={11}>
             {t("models.context")}
           </Body>
         </View>
+        {showOutput ? (
+          <View style={{ width: inputWidth, alignItems: "flex-end" }}>
+            <Body muted size={11}>
+              {t("models.output")}
+            </Body>
+          </View>
+        ) : null}
         <View style={{ width: 32 }} />
       </View>
       <View style={{ gap: ROW_GAP }}>
@@ -255,15 +292,24 @@ export function ModelList({
                 </Text>
                 {isDefault ? <Text style={{ color: colors.foregroundMuted, fontSize: 11 }}>{t("common.default")}</Text> : null}
               </Pressable>
-              <ContextInput
+              <LimitInput
                 value={model.contextText}
                 placeholder={placeholder}
                 invalid={Number.isNaN(parsed)}
-                label={model.id}
-                onChange={(contextText) =>
-                  onChange(models.map((item) => (item.id === model.id ? { ...item, contextText } : item)))
-                }
+                label={t("models.contextOf", { name: model.id })}
+                width={inputWidth}
+                onChange={(contextText) => edit(model.id, { contextText })}
               />
+              {showOutput ? (
+                <LimitInput
+                  value={model.outputText}
+                  placeholder={t("models.cliDefault")}
+                  invalid={Number.isNaN(parseContext(model.outputText))}
+                  label={t("models.outputOf", { name: model.id })}
+                  width={inputWidth}
+                  onChange={(outputText) => edit(model.id, { outputText })}
+                />
+              ) : null}
               <IconButton icon="X" label={t("models.remove", { name: model.id })} onPress={() => onRemove(model.id)} />
             </View>
           );

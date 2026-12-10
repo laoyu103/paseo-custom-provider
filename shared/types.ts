@@ -15,8 +15,17 @@ export const ModelEntrySchema = z.object({
    * process, so the smallest value among a provider's models applies to all of them.
    */
   contextWindow: z.number().int().min(1_000).max(100_000_000).optional(),
+  /**
+   * Output limit in tokens, Claude Code only (codex has no such setting). Absent means the CLI's
+   * own value; like the window, the smallest among a provider's models applies to all of them.
+   */
+  maxOutputTokens: z.number().int().min(1_000).max(100_000_000).optional(),
 });
 export type ModelEntry = z.infer<typeof ModelEntrySchema>;
+
+/** Limits a catalog lists for a model; null when it lists none. */
+export const ModelLimitsSchema = z.object({ context: z.number().nullable(), output: z.number().nullable() });
+export type ModelLimits = z.infer<typeof ModelLimitsSchema>;
 
 /**
  * Models used outside the main conversation. An empty value means "same as the default model".
@@ -73,10 +82,22 @@ export function defaultThinking(protocol: Protocol): Thinking {
 /** Context window given to models the CLI does not know: fits any current model of 128K or more. */
 export const DEFAULT_CONTEXT_WINDOW = 128_000;
 
+/** Output limit given to models no catalog knows. */
+export const DEFAULT_MAX_OUTPUT = 16_384;
+
+function smallest(values: readonly (number | undefined)[]): number | null {
+  const set = values.filter((value): value is number => value !== undefined);
+  return set.length > 0 ? Math.min(...set) : null;
+}
+
 /** The window the CLI is told to use: the smallest one set on any model, or null for the CLI's own. */
 export function effectiveContextWindow(models: readonly ModelEntry[]): number | null {
-  const windows = models.map((model) => model.contextWindow).filter((value): value is number => value !== undefined);
-  return windows.length > 0 ? Math.min(...windows) : null;
+  return smallest(models.map((model) => model.contextWindow));
+}
+
+/** The output limit Claude Code is told to use, chosen the same way as the window. */
+export function effectiveMaxOutput(models: readonly ModelEntry[]): number | null {
+  return smallest(models.map((model) => model.maxOutputTokens));
 }
 
 /** Everything about a managed provider except its API key. */
@@ -143,6 +164,11 @@ export const TestInputSchema = z.object({
   existingId: z.string().nullable(),
   model: z.string(),
   executable: z.string(),
+  /**
+   * `connection` checks the CLI, the key and the model list without spending tokens. `request`
+   * sends one real, billed request with `model`.
+   */
+  mode: z.enum(["connection", "request"]).default("connection"),
 });
 export type TestInput = z.infer<typeof TestInputSchema>;
 
