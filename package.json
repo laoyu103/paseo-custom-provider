@@ -1,7 +1,7 @@
 {
   "name": "custom-providers",
   "private": true,
-  "version": "0.0.0",
+  "version": "0.2.0",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/laoyu103/paseo-custom-provider.git"

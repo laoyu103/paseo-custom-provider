@@ -1,10 +1,19 @@
 {
   "id": "custom-providers",
+  "name": "Custom Provider",
+  "description": "Manage custom AI providers in Paseo, test connections, configure models, and check balances without editing config files.",
   "media": [
-    "assets/screenshot.png"
+    "assets/provider-list.png",
+    "assets/screenshot.png",
+    "assets/sidebar.png"
   ],
+  "translations": {
+    "zh-CN": {
+      "name": "自定义服务商",
+      "description": "在 Paseo 中管理自定义 AI 服务商、测试连接、配置模型和查询余额，无需手动编辑配置文件。"
+    }
+  },
   "requirements": {
     "paseo": ">=0.18.2"
-  },
-  "name": "Custom Provider"
+  }
 }
